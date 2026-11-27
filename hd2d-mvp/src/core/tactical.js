@@ -62,7 +62,7 @@ export class Tactical {
       const eq = { atk: D.equipment[o.weapon]?.atk || 0, def: D.equipment[24 + o.armor]?.dfn || 0, wgrp: weaponGroup(o.weapon), weight: (D.equipment[o.weapon]?.weight || 0) + (D.equipment[24 + o.armor]?.weight || 0) };
       const ai = aiBattleBonus(g, factions?.[key]), raw = Math.floor((C(o.war) * o.war) / 100) + 9 - r(9) + ai;
       const F = disrupted?.[key] ? Math.floor(raw * 0.9) : raw;
-      return { key, id, o, baseWar: original.war, tacticRounds: bonus?.tacticRounds ?? 0, unique: bonus?.unique, fortify: bonus?.fortify === true, massed: bonus?.massed === true, F, eq, hp: o.hp, start: o.soldiers, tp: Math.floor((o.int * 13) / 100) + Math.floor(ai / 2), fx: {}, cmd: { gen: 'advance', cav: 'advance', arc: 'advance', inf: 'advance' }, formation: 0,
+      return { key, id, o, troopLooks: D.factions[factions?.[key]]?.troops, baseWar: original.war, tacticRounds: bonus?.tacticRounds ?? 0, unique: bonus?.unique, fortify: bonus?.fortify === true, massed: bonus?.massed === true, F, eq, hp: o.hp, start: o.soldiers, tp: Math.floor((o.int * 13) / 100) + Math.floor(ai / 2), fx: {}, cmd: { gen: 'advance', cav: 'advance', arc: 'advance', inf: 'advance' }, formation: 0,
         ...(this.modern ? { passive: officerPassive(D, g, id), ai, tacticRecovered: 0 } : {}) };
     };
     this.side = { a: mk(aId, 'a'), d: mk(dId, 'd') };

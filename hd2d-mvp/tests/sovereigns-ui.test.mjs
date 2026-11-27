@@ -143,6 +143,7 @@ test('手机版人物资料和白兵布阵标记主兵种与实际队数', { tim
       debug.hud(); return [hero, regular, spear];
     });
     const row = id => page.locator(`.roster .off[data-id="${id}"]`);
+    await page.locator('.citypanel header h2').click();
     assert.match(await row(regular).innerText(), /步兵/);
     assert.match(await row(spear).innerText(), /枪兵/);
     await row(regular).click();
@@ -376,9 +377,13 @@ test('编辑器可启用或关闭君主被动，发布后玩家按所选设置�
     assert.equal(await admin.evaluate(() => window.__admin.draft.autoBattleSkills), undefined);
     await content.getByLabel('电脑战斗计入专属技能').check();
     assert.equal(await admin.evaluate(() => window.__admin.draft.autoBattleSkills), true);
-    await content.getByLabel('公孙瓒开局金币').fill('800');
-    await content.getByLabel('公孙瓒开局金币').locator('xpath=ancestor::form').getByRole('button', { name: '应用开局资源' }).click();
+    const opening = content.getByLabel('公孙瓒开局金币').locator('xpath=ancestor::form');
+    await opening.getByLabel('公孙瓒开局金币').fill('800');
+    await opening.getByLabel('步兵外观').selectOption('hillman');
+    await opening.getByLabel('骑兵外观').selectOption('elephant');
+    await opening.getByRole('button', { name: '应用开局资源' }).click();
     assert.equal(await admin.evaluate(() => window.__admin.draft.factions[0].opening.gold), 800);
+    assert.deepEqual(await admin.evaluate(() => window.__admin.draft.factions[0].troops), { soldier: 'hillman', cavalry: 'elephant' });
     await admin.getByLabel('管理员令牌').fill(token); await admin.getByRole('button', { name: '发布新版本' }).click();
     await admin.getByText(/已发布“君主被动发布验证”/).waitFor();
     const id = await admin.evaluate(() => window.__admin.lastPublished);
@@ -389,6 +394,7 @@ test('编辑器可启用或关闭君主被动，发布后玩家按所选设置�
         return [G.data().rulerPassives, G.data().officers[254].name, G.rulerPassive(g, 7).name, G.data().fixedAiRecruitment, g.cities[0].gold, g.enhancedDisasters, g.smartAiReinforcement, g.cityRaids, g.relationshipEffects, g.autoBattleSkills, g.eliteTroops, g.safeAiLure, g.balancedTroops, G.data().officers[254].troopType, G.data().officers[254].troopLimit];
       });
       assert.deepEqual(result, [true, '田豫', '白马备战', true, 800, true, true, true, true, true, true, true, true, 'shield', 3]); assert.deepEqual(player.errors, []);
+      assert.deepEqual(await player.evaluate(() => window.__game.G.data().factions[7].troops), { soldier: 'hillman', cavalry: 'elephant' });
     } finally { await player.context().close(); }
     await admin.getByRole('tab', { name: '人物关系' }).click();
     await content.getByLabel('启用人物关系效果').uncheck();

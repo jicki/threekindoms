@@ -281,7 +281,7 @@ def validate(s, base):
     factions = s.get('factions', []); array(factions, '新势力', 3)
     homes, faction_rulers = set(), {f['ruler'] for f in base['factions']}
     for i, faction in enumerate(factions):
-        obj(faction, '新势力', ['id', 'name', 'ruler', 'city', 'aiProfile', 'opening'])
+        obj(faction, '新势力', ['id', 'name', 'ruler', 'city', 'aiProfile', 'opening', 'troops'])
         if type(faction.get('id')) is not int or faction['id'] != len(base['factions']) + i:
             fail('新势力编号不连续')
         text(faction.get('name'), '势力名称')
@@ -292,6 +292,13 @@ def validate(s, base):
             opening = faction['opening']; obj(opening, '开局资源', ['gold', 'rice', 'reserve'])
             for key in ('gold', 'rice', 'reserve'):
                 if key in opening: integer(opening[key], '开局资源', 0, 9999)
+        if 'troops' in faction:
+            looks = faction['troops']; obj(looks, '兵队外观', ['soldier', 'cavalry'])
+            options = {'soldier': ('spear', 'heavyspear', 'hillman', 'ashigaru'),
+                       'cavalry': ('lightcav', 'heavycav', 'steppe', 'elephant')}
+            for kind, look in looks.items():
+                if look not in options[kind]:
+                    fail('兵队外观与兵种不匹配')
         city = base['cities'][faction['city']]
         if city['faction'] != len(base['factions']) or city['officers'] or faction['city'] in homes:
             fail('新势力须占用不同的原版无主空城')

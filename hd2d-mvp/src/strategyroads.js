@@ -61,15 +61,18 @@ export function createStrategyRoads({ scene, data, sand, world, cityPos, groundY
     return g;
   };
   const dash = (run) => Math.floor(run / 0.12) % 2 === 0;
-  if (!sand) for (const c of data.cities) for (const n of c.roads) if (c.id < n) { // the sand table's roads are in its bake
-    const g = ribbon(pathOf(c.id, n), 0.03, 0.02, (atSea, run, end) => [atSea ? lane : dirt, atSea ? (dash(run) ? 0.75 : 0) : end ? 0.4 : 0.8]);
-    const road = new THREE.Mesh(g, roadMat); road.receiveShadow = true; road.renderOrder = 2; scene.add(road);
-  }
   // Four vertices across each ribbon feather the edge; one mesh and an offset attribute keep its width adjustable.
   const baseRoadMat = sand ? new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }) : null;
   const roadWidth = { value: 0 };
   let baseRoad = null, roadDist = NaN, roadHeight = NaN, roadFov = NaN;
-  if (sand) {
+  if (!sand) {
+    baseRoad = new THREE.Group();
+    for (const c of data.cities) for (const n of c.roads) if (c.id < n) {
+      const g = ribbon(pathOf(c.id, n), 0.03, 0.02, (atSea, run, end) => [atSea ? lane : dirt, atSea ? (dash(run) ? 0.75 : 0) : end ? 0.4 : 0.8]);
+      const road = new THREE.Mesh(g, roadMat); road.receiveShadow = true; road.renderOrder = 2; baseRoad.add(road);
+    }
+    scene.add(baseRoad);
+  } else {
     const edge = new THREE.Color(ROAD_EDGE), land = new THREE.Color(ROAD_LAND), sea = new THREE.Color(ROAD_SEA), pieces = [];
     const widths = [1, ROAD_CORE, -ROAD_CORE, -1], waterCells = new Map(), bridges = sand.meta.pieces.bridge ?? [];
     // The heightfield alone cannot identify a lake or river. Index their existing triangles once, with a margin
@@ -149,6 +152,7 @@ export function createStrategyRoads({ scene, data, sand, world, cityPos, groundY
   }
   // 道路 overview (playtest of 2026-10-30, T15): every road at once, a bright lacquer-gold line on a dark edge so it
   // reads over sand, snow and water alike; sea lanes dashed. Built on first use; roads(on) shows it.
+  if (baseRoad) baseRoad.name = 'strategy-base-roads';
   let overview = null;
   const buildOverview = () => {
     const grp = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, fog: false });
@@ -161,10 +165,12 @@ export function createStrategyRoads({ scene, data, sand, world, cityPos, groundY
     }
     scene.add(grp); return grp;
   };
-  let roadsOn = false;
+  let roadsOn = false, neighborsOnly = false;
+  const updateBase = () => { if (baseRoad) baseRoad.visible = !neighborsOnly || roadsOn; };
   return {
     pathOf,
-    roads(on) { roadsOn = on; if (on) overview ??= buildOverview(); if (overview) overview.visible = on; },
+    roads(on) { roadsOn = on; if (on) overview ??= buildOverview(); if (overview) overview.visible = on; updateBase(); },
+    showNeighborsOnly(on) { neighborsOnly = on; updateBase(); },
     get roadsOn() { return roadsOn; },
     hideBase() { if (baseRoad) baseRoad.visible = false; },
     update(view, camera) {

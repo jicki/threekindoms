@@ -5,7 +5,7 @@ import { startGame, newCampaign, saveCampaign, resumeCampaign, cmd, tapFakePad }
 
 let game, page, cities, record;
 before(async () => {
-  game = await startGame({ width: 1440, height: 900 });
+  game = await startGame({ scenario: 'original', width: 1440, height: 900 });
   const seed = await game.open('&fixedseed');
   await seed.evaluate(async () => { (await import('./src/pace.js')).setPace(4); (await import('./src/vignette.js')).setVignettes(false); });
   await newCampaign(seed);

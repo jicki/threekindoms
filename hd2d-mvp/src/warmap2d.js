@@ -17,6 +17,7 @@ import { ALIGNED_APPROACH_LAYOUT_REVISION, CORNER_LAYOUT_REVISION } from './core
 import { paintApproaches, paintRoadSurface } from './war/approach-display.js';
 import { luoyangCourt } from './war/scenery-plan.js';
 import { isCoastalBattle, townSurface } from './war/surface.js';
+import { mapLabelScale } from './ui-scale.js';
 
 const KIND = ['forest', 'sand', 'grass', 'river', 'hill', 'castle'];
 // px kept for the HUD strips (ui.css body.flat2d). Under 1200 px the foe's card stacks as a strip above ours (ui.css .unitpanel.compare), so the bottom strip is that much taller.
@@ -598,7 +599,7 @@ export function flatten(war, G, blankScene, onOverview) {
     const aimOf = (v) => aimed.get(`${Math.round(v.x)},${Math.round(v.y)}`);
     const all = document.body.classList.contains('alt-held'), D = data();
     const here = (v, p) => p && Math.round(v.x) === p.x && Math.round(v.y) === p.y;
-    const fs = Math.max(11, Math.round(c * 0.26)), pad = Math.max(3, Math.round(fs * 0.3)), tall = c * 1.65;
+    const fs = Math.round(Math.max(11, c * 0.26) * mapLabelScale()), pad = Math.max(3, Math.round(fs * 0.3)), tall = c * 1.65;
     // Every plaque laid out first (drawn last): the hover below asks what each general covers.
     const plate = new Map();
     for (const v of units) {
@@ -612,7 +613,18 @@ export function flatten(war, G, blankScene, onOverview) {
       g.font = `${cf}px "Noto Serif SC", serif`; for (const [t] of chip) tw = Math.max(tw, g.measureText(t).width);
       const w = Math.max(c * 0.78, tw + pad * 2), bars = 3 + 2 + 3, hh = fs + chip.length * (cf + 1) + pad + bars + (full ? sf + pad : 0) + pad;
       const cx = ox + (v.x + 0.5) * c, head = oy + (v.y + 0.78) * ch - v.lift * c - c * 1.3;
-      plate.set(v, { o, full, label, stats, sf, chip, cf, w, hh, bars, cx, X: Math.round(cx - w / 2) + 0.5, Y: Math.round(head - hh - 2) + 0.5 });
+      plate.set(v, { o, full, label, stats, sf, chip, cf, w, hh, bars, cx, head, X: Math.round(cx - w / 2) + 0.5, Y: Math.round(head - hh - 2) + 0.5 });
+    }
+    const placed = [];
+    const priority = [...units].sort((a, b) => (s.sel === b.u) - (s.sel === a.u) || plate.get(b).Y - plate.get(a).Y);
+    for (const v of priority) {
+      const p = plate.get(v);
+      if (v.opacity < 0.5 || p.X + p.w < 0 || p.X > innerWidth || p.Y > innerHeight || p.Y + p.hh < 0) continue;
+      const collides = (other) => p.X < other.X + other.w + 3 && p.X + p.w + 3 > other.X && p.Y < other.Y + other.hh + 3 && p.Y + p.hh + 3 > other.Y;
+      for (let other = placed.find(collides); other; other = placed.find(collides)) {
+        p.Y = other.Y - p.hh - 4;
+      }
+      placed.push(p);
     }
     // Reading the ground under the generals (playtest of 2026-10-31, F04). The ground view (app.js terrainView: T
     // held or the 地形 button) eases in; and under the pointer, a general whose figure or plaque covers the hovered
@@ -675,9 +687,13 @@ export function flatten(war, G, blankScene, onOverview) {
     for (const v of [...units].sort((a, b) => (s.sel === a.u) - (s.sel === b.u))) {
       const a = v.opacity * (thin.get(v.u) ?? 1) * (1 - tv);
       if (v.opacity < 0.5 || a < 0.02) continue;
-      const [col, lit] = SIDE[v.side], { o, full, label, stats, sf, chip, cf, w, hh, bars, cx, X, Y } = plate.get(v), max = D.officers[v.u.id]?.hp || o.hp || 1;
+      const [col, lit] = SIDE[v.side], { o, full, label, stats, sf, chip, cf, w, hh, bars, cx, head, X, Y } = plate.get(v), max = D.officers[v.u.id]?.hp || o.hp || 1;
       picking.plates.push({ u: v.u, x: X, y: Y, w, h: hh });
       g.globalAlpha = a;
+      if (head - Y - hh > 6) {
+        g.strokeStyle = col; g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(cx, Y + hh); g.lineTo(cx, head); g.stroke();
+      }
       g.fillStyle = 'rgba(0, 0, 0, 0.35)'; g.fillRect(X + 1.5, Y + 2, w, hh);
       g.fillStyle = 'rgba(22, 16, 10, 0.9)'; g.fillRect(X, Y, w, hh);
       const aim = aimOf(v);

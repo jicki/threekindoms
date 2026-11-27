@@ -11,6 +11,7 @@ import { buildSandtable, TERRITORY_PALETTE } from './sandtable.js';
 import { placeCities, siteOfCity } from './china.js';
 import { expandedNodes, expandedSandMeta } from './core/expanded-map.js';
 import { NONE, FACTION_COLORS } from './core/game.js';
+import { compactMap } from './core/strategy-intel.js';
 import { setCityLabel } from './strategy-label.js';
 import { createStrategyRoads } from './strategyroads.js';
 import { createStrategyCities } from './strategycities.js';
@@ -65,6 +66,7 @@ export function createStrategy(ctx) {
   // Recolour from the game state: owner colour, officer count, ruler crown. A war passes its own count (Field.headcount).
   function refresh(g, officerCount = (c) => c.officers.length) {
     setSeason(g.month);
+    roadLayer.showNeighborsOnly(compactMap(g));
     territoryGame = g;
     if (territoryOn) { tint(g); world.setTerritory?.(true); }
     for (const c of g.cities) {

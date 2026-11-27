@@ -137,13 +137,17 @@ export function figure(id, cls = '') {
   return avatar(id, 'calm', `${cls} figure`);
 }
 // face(id) is the officer's portrait; face(id, cls, mood) is the dialog bust with that expression.
-const refreshedPortraits = { 24: '郭嘉', 75: '黄忠', 100: '淳于琼', 153: '张飞', 169: '邓艾', 206: '杨修', 234: '吕蒙' };
+const refreshedPortraits = {
+  24: ['郭嘉'], 55: ['姜维'], 75: ['黄忠', '75-v2'], 100: ['淳于琼'], 153: ['张飞'],
+  169: ['邓艾'], 179: ['马岱'], 180: ['马超'], 206: ['杨修'], 234: ['吕蒙'],
+};
 export function face(id, cls = '', mood = null) {
   if (mood == null) {
     const officer = data().officers[id];
-    const refresh = officer && refreshedPortraits[id] === officer.name && art(id) === id
+    const [expected, file = id] = refreshedPortraits[id] ?? [];
+    const refresh = officer && expected === officer.name && art(id) === id
       && !officer.visual?.portrait && !officer.portraitData;
-    return officerImage(id, cls, builtInPortrait(id), refresh ? `assets/portrait-refresh/${id}.webp` : null);
+    return officerImage(id, cls, builtInPortrait(id), refresh ? `assets/portrait-refresh/${file}.webp` : null);
   }
   const f = faceFiles[art(id)];
   return officerImage(id, cls, f?.[mood] || f?.calm || builtInPortrait(id), visualUrl(officerVisual(id)?.faces?.[mood]));
@@ -164,14 +168,14 @@ export function modal(title, build, { wide = false, light = false, label = '', f
       if (shade !== layer().lastElementChild) return; // only the topmost one
       if (e.key === 'Escape' && !forced) close(null);
       else if (e.key === 'Tab') {
-        const f = $$('button:not(:disabled), input:not(:disabled), select, [tabindex="0"]', box).filter((el) => el.offsetParent);
+        const f = $$('button:not(:disabled), input:not(:disabled), select, details > summary:first-of-type, [tabindex="0"]', box).filter((el) => el.offsetParent);
         e.preventDefault();
         if (!f.length) { box.focus({ preventScroll: true }); return; } // nothing to move to: the focus stays on the dialog
         const i = f.indexOf(document.activeElement), n = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length;
         f[n].focus();
       }
     };
-    const box = h('div', { class: 'panel modal', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': label || title, style: wide ? { minWidth: 'min(720px,94vw)' } : null }, title ? h('h3', {}, title) : null);
+    const box = h('div', { class: `panel modal${wide ? ' wide' : ''}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': label || title }, title ? h('h3', {}, title) : null);
     const shade = h('div', { class: `shade ${light ? 'light' : ''}`, onmousedown: (e) => { if (e.target === shade && !forced) close(null); } }, box);
     box.append(...[build(close)].flat().filter((x) => x != null && x !== false));
     box.addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ') && e.target.tagName !== 'INPUT') { e.preventDefault(); e.stopPropagation(); } }, true);

@@ -111,9 +111,10 @@ test('新版地图遮蔽敌方兵力，鼠标、键盘和手柄均可进入侦�
     assert.equal(await page.evaluate(() => document.body.dataset.input), 'pad');
     assert.match(await picker.locator('.mp-pad-note').textContent(), /方向键选据点/);
     await button.click();
-    const seen = page.getByRole('dialog', { name: `侦察：${foe.name}` });
+    const seen = page.locator('.citypanel').filter({ has: page.getByRole('heading', { name: foe.name, exact: true }) });
     await seen.locator('[data-k="正规军"] b').waitFor();
-    await seen.getByRole('button', { name: '结束侦察' }).click();
+    assert.equal(await page.locator('.modal[aria-label^="侦察："]').count(), 0);
+    await picker.getByRole('button', { name: '结束侦察' }).click();
     assert.doesNotMatch(await tag().getAttribute('aria-label'), /未侦察/);
     assert.ok(await page.locator('.citypanel [data-k="正规军"]').isVisible());
     assert.deepEqual(page.errors, []);

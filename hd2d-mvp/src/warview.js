@@ -43,10 +43,15 @@ export function createWarView(ctx, field) {
   wv.focusOpening(); wv.placeCamera(); wv.hud();
   setTimeout(wv.loop, 400);
 
-  let time = 0;
+  let time = 0, marchRefresh = false;
   const api = {
     scene: wv.scene, camera: wv.camera, finished: wv.finished, field,
     update(dt) {
+      if (marchRefresh && !wv.st.busy) {
+        marchRefresh = false;
+        for (const unit of field.alive) wv.refreshMarch(unit);
+      }
+      if (ctx.autoEnd?.()) wv.endTurn();
       time += dt;
       wv.updateCamera(dt);
       for (const { door, gate } of wv.fortification?.gates ?? []) door.scale.y = gate.open ? 0.1 : 1;
@@ -129,6 +134,7 @@ export function createWarView(ctx, field) {
     get myTurn() { return field.turn === wv.human && !field.over; }, // the frame-rate watch (src/app.js) judges only the player's own idle turn
     get yaw() { return wv.view.yawGoal; }, // kept by 战场中断 (src/app.js suspendWar)
     spriteOf: (u) => wv.views.get(u)?.g, // review captures and probes (read-only)
+    refreshMarch: wv.refreshMarch, queueMarchRefresh() { marchRefresh = true; },
     flatState: wv.flatState, // the flat painted map draws from it each frame (src/war/probe.js)
     // Hover by cell (the flat map maps the pointer itself): the route preview and its tip, as hover() does.
     // show: the 3D map's cursor box on the cell (the gamepad's cursor, app.js); the flat map draws its own from st.hoverCell.

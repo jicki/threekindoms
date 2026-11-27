@@ -18,11 +18,19 @@ export const equippedWeaponStyle = (game, group) => game?.scenarioId && game.sce
 export function replacementWeaponMotion(game, id, group, personal) {
   const style = equippedWeaponStyle(game, group);
   if (!style) return null;
+  if (!personal) return style;
   // 弓扇需要确实画有该兵器的专用出手帧。只有人物名字或默认武器相同还不够。
-  if (style === 'bow' || style === 'fan') return personal?.meta?.weapon === style ? null : style;
+  if (style === 'bow' || style === 'fan') return personal.meta?.weapon === style ? null : style;
   const spec = data().officers[id];
   const original = authoredGridWeapon(spec?.visual?.motion) ?? STYLES[weaponGroup(spec?.weapon)];
   return original === style ? null : style;
+}
+
+export const marchWeaponMotion = (game, officer, personal) => replacementWeaponMotion(game, officer.id, weaponGroup(officer.weapon), personal);
+
+export function marchStrip(sprites, game, officer, look) {
+  const personal = sprites[`march-${officer.id}`], style = marchWeaponMotion(game, officer, personal);
+  return (style && sprites[`march-weapon-${style}`]) || personal || sprites[`march-${look}`];
 }
 
 export function riderStrip(sprites, game, { id, eq }, look, personal = sprites[`duel-${id}`]) {

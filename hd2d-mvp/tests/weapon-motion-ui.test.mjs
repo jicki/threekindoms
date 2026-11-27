@@ -1,10 +1,109 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startGame } from './game.mjs';
+import { closeMessages, newCampaign, startGame } from './game.mjs';
 
 let game;
 before(async () => { game = await startGame(); });
 after(() => game?.close());
+
+test('从战场武器店购买短剑后，同一武将立即换用持剑行军图', { timeout: 90000 }, async () => {
+  const page = await game.open();
+  try {
+    await newCampaign(page);
+    await page.evaluate(() => {
+      const { g, debug } = window.__game;
+      for (const id of [51, 38]) g.officers[id].soldiers = 700;
+      debug.fieldWar({ city: 1, from: 4, day: 1, attacker: g.player, defender: 0,
+        att: { ids: [51], gold: 200, rice: 900 }, def: { ids: [38], gold: 100, rice: 900 } }, 'att');
+    });
+    const stop = closeMessages(page);
+    try {
+      await page.locator('.deploybtn .btn', { hasText: '布阵完成' }).click();
+      await page.waitForFunction(() => window.__game.war?.myTurn && !document.querySelector('.banner, .panel.msg'));
+    } finally { stop(); }
+    const initial = await page.evaluate(() => {
+      const { war } = window.__game, field = war.field, u = field.alive.find(unit => unit.id === 51);
+      const shop = field.villages.find(v => v.kind === '武器店');
+      [u.x, u.y] = [shop.x, shop.y]; war.clickCell(u.x, u.y);
+      const names = [];
+      war.spriteOf(u).traverse(o => { if (o.material?.map?.name) names.push(o.material.map.name); });
+      return names;
+    });
+    assert.ok(initial.includes('march-weapon-blade'));
+    await page.locator('.unitacts button, .unitpanel:not(.compare) button', { hasText: '武器店' }).click();
+    await page.locator('.modal .shop-row:not(.head)', { hasText: '短剑' }).click();
+    await page.locator('.shade .btn.primary', { hasText: '确定' }).click();
+    await page.waitForFunction(() => {
+      const { war, g } = window.__game, u = war.field.alive.find(unit => unit.id === 51);
+      if (g.officers[u.id].weapon !== 0 || war.st.busy) return false;
+      let visible = false;
+      war.spriteOf(u).traverse(o => { if (o.material?.map?.name === 'march-weapon-sword') visible = true; });
+      return visible;
+    });
+    assert.deepEqual(page.errors, []);
+  } finally { await page.context().close(); }
+});
+
+test('默认刀将三处使用刀式动作，牵制、攻击及舍身按新演出各结算一次', { timeout: 90000 }, async () => {
+  const page = await game.open('', { clock: true });
+  try {
+    await newCampaign(page);
+    await page.evaluate(() => {
+      const { g, debug } = window.__game;
+      const battle = { city: 12, from: 13, day: 1, attacker: g.player, defender: 0,
+        att: { ids: [51], gold: 200, rice: 900 }, def: { ids: [38], gold: 200, rice: 900 } };
+      for (const id of [51, 38]) g.officers[id].soldiers = 700;
+      debug.fieldWar(battle, 'att').catch(error => { window.__battleError = String(error); });
+    });
+    await page.waitForFunction(() => {
+      if (window.__battleError) throw new Error(window.__battleError);
+      const war = window.__game.war;
+      return war?.st.deploying && !war.flat && war.scene.children.length > 0;
+    });
+    const result = await page.evaluate(async () => {
+      const { g, G, debug, audio, war, tview } = window.__game, { Tactical } = await import('./src/core/tactical.js');
+      const names = scene => {
+        const found = new Set();
+        scene.traverse(o => { if (o.material?.map?.name) found.add(o.material.map.name); });
+        return found;
+      };
+      const march = names(war.scene).has('march-weapon-blade');
+      const b = new Tactical(g, 51, 38, 2, G.rng(g), { human: 'a' }), looks = { a: 'attacker', d: 'defender' };
+      tview.setPlace({ month: 2, city: 12 }); await tview.ready();
+      await debug.loadOfficerSprites([51, 38], g, b, looks); tview.build(b, looks);
+      const white = names(tview.scene).has('weapon-blade');
+      await debug.loadOfficerSprites([51, 38], g);
+      const duel = debug.duelView; duel.setPlace({ month: 2, city: 12 }); debug.show('dview');
+      window.__timeScale(3);
+      await duel.enter(b, looks);
+      const duelBlade = names(duel.scene).has('weapon-blade'), heard = [], hpUpdates = [];
+      const sfx = audio.sfx; audio.sfx = k => heard.push(k);
+      const read = (cmd) => ({ cmd, id: 51, by: 51, hit: true, dmg: 2 });
+      try {
+        await duel.act(read('feint'), { onHit: (id, dmg) => hpUpdates.push([id, dmg]) });
+        const contacts = heard.filter(k => k === 'sfx-chime').length;
+        let rotation = 0;
+        const timer = setInterval(() => {
+          const p = duel.scene.getObjectByName('duel-weapon-spin');
+          rotation = Math.max(rotation, Math.abs(p?.rotation.z ?? 0));
+        }, 12);
+        try { await duel.act(read('attack'), { onHit: (id, dmg) => hpUpdates.push([id, dmg]) }); }
+        finally { clearInterval(timer); }
+        let highest = 0;
+        const leapTimer = setInterval(() => { highest = Math.max(highest, duel.probe(51).y); }, 12);
+        try { await duel.act(read('desperate'), { onHit: (id, dmg) => hpUpdates.push([id, dmg]) }); }
+        finally { clearInterval(leapTimer); }
+        return { march, white, duelBlade, contacts, hpUpdates, rotation, highest, landed: duel.probe(51).y };
+      } finally { audio.sfx = sfx; }
+    });
+    assert.deepEqual([result.march, result.white, result.duelBlade], [true, true, true]);
+    assert.equal(result.contacts, 3);
+    assert.deepEqual(result.hpUpdates, [[38, 2], [38, 2], [38, 2]]);
+    assert.ok(result.rotation >= 5 * Math.PI, `旋兵器角度 ${result.rotation}`);
+    assert.ok(result.highest > 1.1 && result.landed === 0.25, `舍身起落 ${result.highest} → ${result.landed}`);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.context().close(); }
+});
 
 test('手机白兵换装后使用对应动作，松弦才放箭，挥扇时出现风弧', { timeout: 90000 }, async () => {
   const page = await game.open('&flat&phone');

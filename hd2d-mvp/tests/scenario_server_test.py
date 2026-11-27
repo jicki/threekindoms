@@ -246,7 +246,14 @@ const base = JSON.parse(readFileSync('hd2d-mvp/data/game-data.json'));
 const s = await loadScenario('builtin-warlords', base); s.id = 'v-' + 'a'.repeat(32); console.log(JSON.stringify(s));"""
         scenario = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', build], cwd=ROOT, text=True))
         candidate = copy.deepcopy(scenario); candidate['rulers'].append({'faction': 7, 'officer': 65})
-        cases = [version(), scenario, candidate]
+        appearance = copy.deepcopy(scenario)
+        appearance['factions'][0]['troops'] = {'soldier': 'hillman', 'cavalry': 'elephant'}
+        appearance['factions'][1]['troops'] = {'soldier': 'ashigaru', 'cavalry': 'steppe'}
+        cases = [version(), scenario, candidate, appearance]
+        for troops in (None, {'cavalry': 'hillman'}, {'soldier': ['spear']}, {'soldier': 'elephant'}, {'navy': 'lightcav'}):
+            bad = copy.deepcopy(scenario)
+            bad['factions'][0]['troops'] = troops
+            cases.append(bad)
         for key in ('id', 'duplicate_home', 'occupied_home', 'profile', 'duplicate_ruler', 'ruler_city', 'unowned_city', 'missing_ruler', 'null'):
             item = copy.deepcopy(scenario)
             if key == 'id': item['factions'][0]['id'] = 8
@@ -267,7 +274,7 @@ console.log(JSON.stringify(cases.map((s)=>{try {validateScenario(s,base); return
         for item in cases:
             try: validate(item, BASE); server.append(True)
             except ScenarioError: server.append(False)
-        self.assertEqual(server, [True] * 3 + [False] * (len(cases) - 3))
+        self.assertEqual(server, [True] * 4 + [False] * (len(cases) - 4))
         self.assertEqual(browser, server)
 
     def test_new_equipment_validation_matches_browser_and_preserves_old_versions(self):

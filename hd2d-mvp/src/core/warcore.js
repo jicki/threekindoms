@@ -222,6 +222,8 @@ export function resolveWar(g, war, res) {
   while (back.length) {
     const dest = retreatCity(g, war.city, loseF, loseSide === 'att' ? war.from : null);
     if (dest == null) {
+      const displacedRuler = loseSide === 'def' && loseF !== g.player && !citiesOf(g, loseF).length
+        ? g.factions[loseF].ruler : null;
       for (const id of back) {
         // 败方尚未被俘的君主无路可退时，由胜方优先安置；没有空位则下野。
         const room = g.noWarDeath && isRuler(g, id) && res.survivors[loseSide].includes(id)
@@ -233,7 +235,11 @@ export function resolveWar(g, war, res) {
         } else {
           // 败方携带的君主俘虏也优先安置到该俘获方的其他城市。
           const captorRoom = protectedRuler(id) && held(loseSide).includes(id) && holdingsOf(g, loseF).find((c) => c.officers.length < 10);
-          if (captorRoom) place(g, loseF, [id], captorRoom.id); else roninAt(id, war.city);
+          if (captorRoom) place(g, loseF, [id], captorRoom.id);
+          else {
+            roninAt(id, war.city);
+            if (id === displacedRuler && id !== war.def.ids[0] && res.survivors.def.includes(id)) g.officers[id].warRulerRonin = true;
+          }
         }
       }
       break;

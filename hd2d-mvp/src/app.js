@@ -5,12 +5,14 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { terrainTextures, unitTex } from './pixel.js';
 import { createPost } from './post.js';
 import { createQuality, savedQuality, warView } from './quality.js';
+import { interfaceScale } from './ui-scale.js';
 import { frameCap, pacer } from './framecap.js';
 import { loadManifest, loadPixelTexture, equipIcon, packSpriteStrip, loadGridMotion } from './assets.js';
 import { readResource } from './resource.js';
-import { authoredGridWeapon, replacementWeaponMotion, riderStrip, equippedWeaponStyle } from './weapon-motion.js';
+import { authoredGridWeapon, replacementWeaponMotion, riderStrip, equippedWeaponStyle, marchWeaponMotion, marchStrip } from './weapon-motion.js';
 import { Audio } from './audio.js';
 import { SPECIAL_TROOPS, officerMainTroop, officerSpecialty, officerSquadLimit, officerTroopLabel, officerTroopType } from './core/troop-specialties.js';
+import { isRegionalTroop, visualTroop } from './core/troop-looks.js';
 import { playVignette, sceneFor, cueFor, sceneFrame, vignettesOn, setVignettes, recordText } from './vignette.js';
 import { playUnification, playFall } from './ending.js';
 import { sortiePreview } from './sortie-preview.js';
@@ -228,27 +230,45 @@ async function loadConfiguredMotion(id, details) {
     console.warn('动作素材无法读取，使用默认动作', error);
   }
 }
-const loadOfficerMarch = async (ids) => {
+const loadOfficerMarch = async (ids, game, onReady) => {
   await Promise.all(ids.map(id => loadConfiguredMotion(id)));
   await Promise.all(ids.filter((id) => marchStrips.includes(String(id)) && !sprites[`march-${id}`]).map(loadMarch));
+  if (game) {
+    const styles = new Set(ids.map(id => marchWeaponMotion(game, game.officers[id], sprites[`march-${id}`])).filter(Boolean));
+    if (!styles.size) return;
+    // 通用装备图可用已有阵营动作回退。继续后台加载，避免冷缓存拖住布阵。
+    let timer;
+    try {
+      const prepared = Promise.all([...styles].map(loadBattleWeapon));
+      if (onReady) void prepared.then(onReady);
+      await Promise.race([prepared, new Promise((resolve) => { timer = setTimeout(resolve, 650); })]);
+    } finally { clearTimeout(timer); }
+  }
 };
 // 兵队只在进入白兵前加载，特色兵队失败时保留普通素材回退。
 const specialKeys = new Set(Object.values(SPECIAL_TROOPS).map((troop) => troop.sprite)), troopLoads = new Map();
-const troopStrip = (key) => stripSource('troops', key);
+async function troopStrip(key) {
+  if (!isRegionalTroop(key)) return stripSource('troops', key);
+  const strip = await stripSource('troops', key, `assets/regional/troops/${key}`);
+  const packed = strip.tex.image.width > 2048 ? packSpriteStrip(strip) : strip;
+  packed.tex.name = key;
+  return packed;
+}
 async function loadTroop(key) {
   const loaded = sprites[`troop-${key}`];
-  if (loaded && (!specialKeys.has(key) || loaded.turn)) return;
+  const customLook = specialKeys.has(key) || isRegionalTroop(key);
+  if (loaded && (!customLook || loaded.turn)) return;
   if (!troopLoads.has(key)) {
     const pending = (async () => {
       try {
         const [side, turn] = await Promise.all([loaded ?? troopStrip(key).catch(() => null), troopStrip(`${key}-turn`).catch((error) => {
-          if (specialKeys.has(key)) console.warn(`特色兵队转向素材无法读取，使用侧面动作：${key}`, error);
+          if (customLook) console.warn(`特色兵队转向素材无法读取，使用侧面动作：${key}`, error);
           return null;
         })]);
         if (!side) { turn?.tex.dispose(); return false; }
-        sprites[`troop-${key}`] = { ...side, turn }; return !!turn || !specialKeys.has(key);
+        sprites[`troop-${key}`] = { ...side, turn }; return !!turn || !customLook;
       } catch (error) {
-        if (specialKeys.has(key)) console.warn(`特色兵队素材无法读取，使用默认动作：${key}`, error);
+        if (customLook) console.warn(`特色兵队素材无法读取，使用默认动作：${key}`, error);
         return false;
       }
     })();
@@ -282,7 +302,8 @@ async function loadBattleTroops(battle, looks) {
   // 白兵此时尚未打开布阵界面，先由同一套编队规则列出双方所需的兵类。
   if (!battle.units.length) battle.deploy();
   for (const u of battle.units) {
-    if (u.special) special.add(u.special);
+    const appearance = visualTroop(battle, u, looks[u.side]);
+    if (appearance) special.add(appearance);
     if (squadSprite[u.kind]) normal.add(`${looks[u.side]}-${squadSprite[u.kind]}`);
   }
   // 单挑背景的观战士兵，以及两种阵营实际出场的兵队。
@@ -296,7 +317,10 @@ const weaponMotionLoads = new Map();
 async function loadBattleWeapon(style) {
   if (!weaponMotionLoads.has(style)) {
     const pending = loadGridMotion(`assets/characters/action-${style}/motion.png`, { weapon: style })
-      .then(({ march, duel }) => { march.tex.dispose(); sprites[`weapon-${style}`] = duel; })
+      .then(({ march, duel }) => {
+        march.tex.name = `march-weapon-${style}`; duel.tex.name = `weapon-${style}`;
+        sprites[`march-weapon-${style}`] = march; sprites[`weapon-${style}`] = duel;
+      })
       .catch((error) => {
         weaponMotionLoads.delete(style);
         console.warn('武器动作素材无法读取，使用普通动作', error);
@@ -422,6 +446,8 @@ function setProfile() {
 }
 let fitPixels = () => {}; // quality.fit, once the presets are up: the 3D canvas's pixel ratio for this window size
 function resize() {
+  interfaceScale.refresh();
+  const sizeRow = $('[data-interface-size]'); if (sizeRow) sizeRow.textContent = interfaceScale.title;
   const w = innerWidth, hh = innerHeight;
   fitPixels();
   renderer.setSize(w, hh); labels.setSize(w, hh);
@@ -496,6 +522,8 @@ const endDrag = () => { if (drag && canvas.hasPointerCapture?.(drag.id)) canvas.
 // tag: the 战略地图 city tag the press began on (D52): a drag from it moves the map as from the ground beside it, and a press
 // that stays put is a click on the tag, given on release; the browser's own click that follows is swallowed, wherever it lands.
 let swallowClick = false;
+// 城签抬手可打开弹窗，浏览器有时不再派发该次原生点击。下一次真实按下应独立处理。
+addEventListener('pointerdown', () => { swallowClick = false; }, { capture: true });
 function startDrag(e, tag = null) {
   audio.unlock(); $('#tip').hidden = true; hoverAt = null; swallowClick = false;
   if (drag) endDrag(); // a second button mid-drag starts over with the new one
@@ -551,7 +579,7 @@ document.addEventListener('pointerdown', (e) => {
   if (tag && !pinch) startDrag(e, tag);
 });
 document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('.ctag')) e.preventDefault(); });
-addEventListener('click', (e) => { if (swallowClick && e.isTrusted) { swallowClick = false; e.preventDefault(); e.stopPropagation(); } }, { capture: true });
+addEventListener('click', (e) => { if (swallowClick && e.isTrusted && e.detail > 0) { swallowClick = false; e.preventDefault(); e.stopPropagation(); } }, { capture: true });
 canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('lostpointercapture', (e) => { if (drag?.id === e.pointerId) { mode?.turnEnd?.(); drag = null; } });
 addEventListener('blur', endDrag);
@@ -717,7 +745,15 @@ async function chooseWarOfficer() {
     }, h('b', {}, `${u.commander ? '★' : ''}${name(u.id)}`), h('small', {}, `兵 ${current.field.O(u.id).soldiers}　体 ${current.field.O(u.id).hp}`)))),
     h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: () => close(null) }, '取消')),
   ]);
-  if (!chosen || !available() || choosing() || !current.field.alive.includes(chosen) || !current.field.controls(chosen)) return;
+  if (!chosen || !available() || choosing()) return;
+  await focusWarOfficer(current, chosen);
+}
+async function focusWarOfficer(current, chosen) {
+  if (!current || mode !== current || blocking() || dialogOpen() || current.st.busy || current.field.over
+    || (!current.st.deploying && current.field.turn !== current.field.human)
+    || current.st.cast != null || current.st.confirm || current.st.strike || current.st.atkList || current.st.menu
+    || !current.field.alive.includes(chosen) || !current.field.controls(chosen)) return;
+  current.dismissOverview?.();
   if (current.st.sel !== chosen) {
     if (current.st.sel && !current.st.deploying) current.cancel?.();
     await current.clickCell(chosen.x, chosen.y);
@@ -1178,11 +1214,12 @@ function frameWar() {
   const bar = $('.warbar'), lows = $$('.unitpanel:not(.compare), .wardock').filter((e) => e.offsetParent);
   const top = bar?.offsetParent ? bar.getBoundingClientRect().bottom : 0;
   // His commands in the card come and go with the step (the 计略 steps put them away): the board is fitted as if they were not there.
-  const topOf = (e) => { const d = e.querySelector(':scope > .acts'); return e.getBoundingClientRect().top + (d?.childElementCount ? d.offsetHeight + 10 : 0); };
+  const scale = interfaceScale.value;
+  const topOf = (e) => { const d = e.querySelector(':scope > .acts'); return e.getBoundingClientRect().top + (d?.childElementCount ? (d.offsetHeight + 10) * scale : 0); };
   const bottom = lows.length ? innerHeight - Math.min(...lows.map(topOf)) : 0;
   // The action panel's column (D32) is always kept out of the 3D frame on the war map, panel up or not, so the camera never
   // shifts as it comes and goes; in a cut-in the HUD is away and the frame is the whole screen.
-  const left = war.flat || document.body.classList.contains('cine') ? 0 : panelWidth() + 20;
+  const left = war.flat || document.body.classList.contains('cine') ? 0 : panelWidth() * scale + 20;
   war.setInsets(top, bottom, left);
 }
 
@@ -1246,8 +1283,9 @@ renderer.setAnimationLoop((t) => {
   post.render(); labels.render(mode.scene, mode.camera);
 });
 
-function help() {
-  return modal('说明', () => h('div', { class: 'help' },
+async function help() {
+  const build = await window.desktopControls?.version?.().catch(() => null);
+  return modal(build ? `说明 · 版本 ${build.version}${build.commit ? `（${build.commit}）` : ''}` : '说明', () => h('div', { class: 'help' },
     h('h4', {}, '操作'), controls({ input: pad.active ? 'pad' : 'keys', family: pad.family, east: pad.confirm === 'east', label: padKey }),
     h('h4', {}, '战略'), h('p', {}, '一个势力行动一轮为一个月。每月按占城数发放命令书（1–3城3张……28–30城13张），点击己方城市，在下方菜单下令；命令书用完即结束本月。4月收税金，10月收米；统治度低于50易生暴乱；5–6月洪水、8–9月旱灾，防灾可减损。'),
     D.expandedMap ? h('p', {}, `扩展地图共有${G.cityCount()}城及${D.cities.length - G.cityCount()}处关隘。关隘可驻军和储存补给，但不计城数、税收或统一目标；关内不征兵，须从城市运输军资。`) : null,
@@ -1293,9 +1331,35 @@ const SHAKES = [[1, '标准'], [0.4, '减弱'], [0, '关']], shakeText = () => (
 const resetCamera = () => mode?.resetView?.(mode === strategy ? sel ?? g?.factions[g.player]?.city : undefined);
 // Low-frequency switches live behind one 系统 button so they never sit over the field or a unit label.
 let sysTab = null; // the phone's 系统 menu: the tab last looked at
+const AUTO_UPDATE_CHECK = 'hd2d-check-update-at-start';
+let checkedOnStart = false;
+function updateDialog() {
+  return modal('检查更新', (close) => {
+    const desktop = window.desktopControls;
+    const status = h('p', { role: 'status' }, '正在检查正式版本……');
+    const downloads = h('button', { class: 'btn primary', onclick: () => void desktop.openReleases().catch(() => {
+      status.textContent = '未能打开浏览器。可稍后重试。';
+    }) }, '打开发布页');
+    void desktop.checkUpdate().then(result => {
+      if (!result) throw new Error('无法读取版本');
+      status.textContent = result.newer ? `已有新版本 ${result.latest}，当前为 ${result.current}。`
+        : `当前版本 ${result.current}，最新正式版 ${result.latest}。`;
+    }).catch(() => { status.textContent = '未能读取最新正式版。请检查网络后重试。'; });
+    return [status, h('label', {}, h('input', { type: 'checkbox', checked: preference(AUTO_UPDATE_CHECK) === '1',
+      onchange: (e) => preference(AUTO_UPDATE_CHECK, e.target.checked) }), ' 启动时检查更新'),
+    h('div', { class: 'foot' }, downloads, h('button', { class: 'btn', onclick: () => close() }, '关闭'))];
+  });
+}
+
 function sysButtons() {
   const list = h('div', { class: 'sysmenu-list', role: 'menu', hidden: true });
   const item = (label, f, title) => h('button', { class: 'btn', role: 'menuitem', title, onclick: (e) => { e.stopPropagation(); f(e.currentTarget); } }, label());
+  const sizeItem = () => {
+    const row = item(() => interfaceScale.title, (b) => { interfaceScale.cycle(); resize(); placeStrategyHud(); b.textContent = interfaceScale.title; },
+      '标准随大屏放大；中、大按可用窗口调整；小始终为100%');
+    row.dataset.interfaceSize = '';
+    return row;
+  };
   const close = () => { list.hidden = true; removeEventListener('pointerdown', outside, true); };
   const outside = (e) => { if (!wrap.contains(e.target)) close(); };
   // A rule between groups; rows the current screen does not offer leave no empty group behind.
@@ -1323,6 +1387,8 @@ function sysButtons() {
       toast(`地名已切换为${G.placeNames() ? '考据' : '原版'}；北平、陈留、许昌为便于辨认采用的知名地名。`, 4500);
     }, '切换显示名称，不改变城池编号、地图路线或存档；与扩展据点重名时保留原名'),
     mode?.resetView ? item(() => '镜头复位（C）', () => { resetCamera(); close(); }, '回到默认视角（选中的城市或武将居中）（C）') : '',
+    !TOUCH_BATTLE ? sizeItem() : '',
+    item(() => interfaceScale.labels, (b) => { interfaceScale.cycleLabels(); b.textContent = interfaceScale.labels; }, '调整城名、武将名牌与战斗地形信息'),
     g && document.body.dataset.screen === 'strategy' ? item(() => '城池与关隘总览', () => { close(); mapOverview(); }, '按归属筛选并定位城市或关隘') : '',
     // The 3D war map's minimap, put away or brought back (M; its own button is the mouse's). A pad has no button left on the war map
     // for it, so the row is here, and only once a pad has been used: the list is at its height at 1024x600 without it.
@@ -1411,6 +1477,7 @@ function sysButtons() {
     g ? item(() => '回到标题', () => { close(); backToTitle(); }, '结束本局回到标题画面（记录编辑在那里打开）。未记录的进度会丢失，可先记录') : '',
     window.desktopControls ? item(() => '退出游戏', () => { close(); window.desktopControls.quit(); }, '退出前会确认未保存的游戏') : '',
     ), group('其他',
+    !g && window.desktopControls?.checkUpdate ? item(() => '检查更新', () => { close(); updateDialog(); }, '查询 GitHub 正式版本') : '',
     g ? item(() => '欣赏模式', () => { close(); if (!canScenic()) return toast('<em>欣赏模式在己方回合的战略地图上可用</em>', 2500); setScenic(true); }, `隐藏界面欣赏地图与音乐，地图仍可${strategy.flat ? '' : '旋转、'}缩放、平移；按 V 或 Esc 恢复（V）`) : '',
     !g ? item(() => `游戏版本 ${D.scenarioName ?? '原版'}`, () => { close(); chooseScenario(); }, '选择内置或服务器已发布的游戏版本；各版本的记录分开保存') : '',
     !g && serverVersions ? item(() => '版本管理', () => { close(); location.replace(`admin.html${location.search}`); }, '创建并发布新的游戏版本') : '',
@@ -1663,6 +1730,12 @@ async function title() {
         (audio.sets.length > 1 ? `曲目可在「☰ 系统 → 曲目」切换 ${audio.sets.map((t) => t.label).join('／')}` : `音乐：${audio.sets[0]?.label ?? '合成音'}`))] });
   titleSeen = true;
   root().append(screen.el);
+  if (!checkedOnStart && window.desktopControls?.checkUpdate && preference(AUTO_UPDATE_CHECK) === '1') {
+    checkedOnStart = true;
+    void window.desktopControls.checkUpdate().then(result => {
+      if (result?.newer && document.body.dataset.screen === 'title') toast(`已发布 ${result.latest}，可通过「系统 → 检查更新」查看。`, 5500);
+    }).catch(() => { /* 启动检查失败时仍可在系统中手动重试。 */ });
+  }
 }
 
 async function setup() {
@@ -1935,8 +2008,9 @@ function placeStrategyHud() {
   const p0 = visibleRect(panel), p = p0 && p0.bottom > d.top - GAP ? p0 : null, e = visibleRect(end), half = d.width / 2;
   const lo = (p ? p.right + GAP : EDGE) + half, hi = (e && e.bottom > d.top ? e.left - GAP : W - EDGE) - half;
   const fits = lo <= hi, x = fits ? Math.min(Math.max(W / 2, lo), hi) : Math.min(Math.max(W / 2, EDGE + half), Math.max(EDGE + half, hi));
-  dock.style.left = `${Math.round(x)}px`;
-  if (!fits && p) panel.style.maxHeight = `${Math.max(160, Math.floor(d.top - GAP - p.top))}px`;
+  const scale = interfaceScale.value;
+  dock.style.left = `${Math.round(x / scale)}px`;
+  if (!fits && p) panel.style.maxHeight = `${Math.max(160, Math.floor((d.top - GAP - p.top) / scale))}px`;
   placeFly();
 }
 // The open command list (commandDock) stands over its group's button where it can: within the screen, right of the city
@@ -1946,14 +2020,15 @@ function placeStrategyHud() {
 function placeFly() {
   const dock = $('.dock'), fly = dock && $('.acts', dock), on = dock && $('.tabs .btn.on', dock);
   if (PHONE || !fly || fly.hidden || !on || !dock.getClientRects().length) return;
-  const GAP = 10, EDGE = 12, STILL = 346, d = dock.getBoundingClientRect(), o = on.getBoundingClientRect(), w = fly.offsetWidth;
-  const cx = o.left + o.width / 2, y1 = d.top - 12, y0 = y1 - fly.offsetHeight, reaches = (r) => r && r.bottom > y0 && r.top < y1;
+  const scale = interfaceScale.value;
+  const GAP = 10, EDGE = 12, STILL = 346 * scale, d = dock.getBoundingClientRect(), o = on.getBoundingClientRect(), w = fly.offsetWidth * scale;
+  const cx = o.left + o.width / 2, y1 = d.top - 12 * scale, y0 = y1 - fly.offsetHeight * scale, reaches = (r) => r && r.bottom > y0 && r.top < y1;
   let lo = EDGE, hi = innerWidth - EDGE;
   const p = visibleRect($('.citypanel')); if (reaches(p)) lo = Math.max(lo, p.right + GAP);
   for (const el of $$('.rightcol > *')) { const r = visibleRect(el); if (reaches(r)) hi = Math.min(hi, r.left - GAP); }
   const left = Math.round(hi - lo < w ? lo : Math.min(Math.max(cx - w / 2, lo), hi - w));
-  fly.style.setProperty('--fly-x', `${left - Math.round(d.left) - dock.clientLeft}px`);
-  fly.style.setProperty('--fly-caret', `${Math.round(Math.min(Math.max(cx - left, 16), w - 16))}px`);
+  fly.style.setProperty('--fly-x', `${(left - d.left) / scale - dock.clientLeft}px`);
+  fly.style.setProperty('--fly-caret', `${Math.round(Math.min(Math.max((cx - left) / scale, 16), fly.offsetWidth - 16))}px`);
   const pv = $('.cmd-preview', fly), onLeft = left - lo >= STILL, onRight = hi - (left + w) >= STILL;
   pv?.classList.toggle('flip', !onLeft && onRight); pv?.classList.toggle('none', !onLeft && !onRight);
 }
@@ -2149,6 +2224,7 @@ async function roster({ city = null } = {}) {
   const rank = (id) => { const st = statusOf(id), fc = G.factionOf(g, id); return st === G.SERVING ? (fc === g.player ? 0 : 1 + fc) - (G.isRuler(g, id) ? 0.5 : 0) : st === G.RONIN ? 10 : st === G.UNAPPEARED ? 20 : 30; };
   const COLS = [
     ['武', (id) => g.officers[id].war], ['智', (id) => g.officers[id].int], ['德', (id) => g.officers[id].virtue],
+    ['体力上限', (id) => G.maxHp(g.officers[id], id)],
     ['登场', (id) => -D.officers[id].year, (id) => (debutShown(id) ? `${D.officers[id].year}年` : '—'), () => talentMode !== 'off'],
   ];
   const visible = (id) => statusOf(id) !== G.UNAPPEARED || talentMode === 'all';
@@ -2226,9 +2302,10 @@ function cityPanel(cid) {
       extra: [id === ruler ? '君主' : i === 0 ? '太守' : '', officerTroopLabel(D, g, id)].filter(Boolean).join(' · '),
       onclick: () => officerCard(id),
     }))),
+    mapPick?.inspect && !c.officers.length ? h('p', { class: 'hint scout-empty' }, '这座城没有武将。') : null,
   );
   root().append(panel);
-  if (own && g.current === g.player && !g.over) root().append(commandDock(cid));
+  if (own && g.current === g.player && !g.over && !mapPick?.inspect) root().append(commandDock(cid));
 }
 
 // Officer sheet: portrait, attribute meters (0–100), troops, gear.
@@ -2286,8 +2363,8 @@ async function loadPreviewMotion(game, id, scene) {
   const look = G.factionOf(game, id) === game.player ? 'attacker' : 'defender';
   const standing = () => sprites[`officer-${id}`] || sprites[look] || unitTex(look);
   if (scene === 'march') {
-    await Promise.all([loadFieldSprites(), loadOfficerMarch([id])]);
-    return { strip: sprites[`march-${id}`] || sprites[`march-${look}`] || { tex: standing() } };
+    await Promise.all([loadFieldSprites(), loadOfficerMarch([id], game)]);
+    return { strip: marchStrip(sprites, game, game.officers[id], look) || { tex: standing() } };
   }
   await Promise.all([loadFieldSprites(), loadOfficerCombatSprite(id, game), loadDuelStrip(look)]);
   // 郭嘉的单挑使用重新绘制的比例，白兵和行军使用各自的格图。
@@ -2488,17 +2565,20 @@ async function spend(res, cid, sub, voice) {
   // res.part: how far the picture goes when the mission has not (yet) succeeded (src/vignette.js story).
   // res.quiet: the next control appears immediately in the toast's place (侦察's city picker).
   if (book && !res.plain) commandDock.hide?.();
-  if (!(book && !res.plain && (await cmdVignette(res.msg, cid, sub, cue, res.part ?? (res.failed ? 'attempt' : undefined), res.books ?? 1)))) { cue(); if (!voice && !res.quiet) toast(res.ok ? `<strong>${res.msg}</strong>` : `<em>${res.msg}</em>`); }
+  const shown = book && !res.plain && await cmdVignette(`${cityName(cid)} · ${CMD_LABEL[curAct] ?? curAct}`, cid, sub, cue,
+    res.part ?? (res.failed ? 'attempt' : undefined), res.books ?? 1);
+  if (!shown) cue();
   addLog(`${cityName(cid)}：${res.msg}`);
   if (book) g.books -= res.books ?? 1;
   strategy.refresh(g); hud();
   if (voice) await message(voice.title, voice.text ?? res.msg, voice.who, voice.mood);
+  else if (!res.quiet) toast(res.ok ? `<strong>${res.msg}</strong>` : `<em>${res.msg}</em>`);
 }
 // Cities are chosen on the map itself, as in the original: the candidates glow, the rest dim, the view
 // frames them; a small panel names them too (hover points the city out) and Esc or 取消 backs out.
 let mapPick = null;
 // required: the pick cannot be put off (a forced retreat), so there is no 取消 and Esc does nothing.
-function pickOnMap(title, cids, describe = () => '', { from = null, note = '点选地图上发光的城市', required = false, routes = null, compact = false } = {}) {
+function pickOnMap(title, cids, describe = () => '', { from = null, note = '点选地图上发光的城市', required = false, routes = null, compact = false, inspect = null } = {}) {
   return new Promise((resolve) => {
     strategy.pickMode(cids, from); strategy.frame(from != null ? [...cids, from] : cids);
     const ui = root(), before = document.activeElement, blockedEvents = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'];
@@ -2520,9 +2600,12 @@ function pickOnMap(title, cids, describe = () => '', { from = null, note = '点�
     };
     const inputWatch = collapsible ? new MutationObserver(updateList) : null;
     // The HUD remains visible over the map, so it must absorb a click rather than passing it through to a city.
-    const blockHud = (e) => { e.preventDefault(); e.stopPropagation(); };
+    const blockHud = (e) => {
+      if (inspect && e.target.closest('.citypanel :is(header, .roster)') && !e.target.closest('.mapfocusbtn')) return;
+      e.preventDefault(); e.stopPropagation();
+    };
     const done = (v) => {
-      mapPick = null; document.body.classList.remove('picking'); strategy.pickMode(null); strategy.highlight(null); strategy.supplyRoute(null); panel.remove();
+      mapPick = null; document.body.classList.remove('picking', 'scouting'); strategy.pickMode(null); strategy.highlight(null); strategy.supplyRoute(null); panel.remove();
       inputWatch?.disconnect();
       removeEventListener('keydown', keys, true); for (const type of blockedEvents) ui.removeEventListener(type, blockHud, true);
       if (before?.isConnected && !before.disabled) before.focus?.({ preventScroll: true }); resolve(v);
@@ -2532,11 +2615,14 @@ function pickOnMap(title, cids, describe = () => '', { from = null, note = '点�
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!required) done(null); return; }
       if (e.key === 'Tab') {
         updateList();
-        const buttons = $$('button:not(:disabled)', panel).filter((b) => b.offsetParent), i = buttons.indexOf(document.activeElement);
+        const controls = [...$$('button:not(:disabled)', panel), ...(inspect ? $$('.citypanel .roster [tabindex="0"]') : [])];
+        const buttons = controls.filter((b) => b.offsetParent), i = buttons.indexOf(document.activeElement);
         e.preventDefault(); e.stopPropagation();
         if (buttons.length) buttons[e.shiftKey ? (i <= 0 ? buttons.length - 1 : i - 1) : (i + 1) % buttons.length].focus();
         else panel.focus({ preventScroll: true });
-      } else if (ui.contains(e.target)) { e.preventDefault(); e.stopPropagation(); panel.focus({ preventScroll: true }); }
+      } else if (ui.contains(e.target) && !(inspect && e.target.closest('.citypanel .roster'))) {
+        e.preventDefault(); e.stopPropagation(); panel.focus({ preventScroll: true });
+      }
     };
     let previewed = null;
     const preview = (c) => {
@@ -2544,17 +2630,19 @@ function pickOnMap(title, cids, describe = () => '', { from = null, note = '点�
       previewed = c; strategy.highlight(c); if (routes) strategy.supplyRoute(routes.get(c) ?? null);
     };
     const point = (c) => ({ onmouseenter: () => preview(c), onmouseleave: () => preview(null), onfocus: () => preview(c), onblur: () => preview(null) });
+    const choose = inspect ?? done;
     const names = h('div', { class: 'mp-candidates', id: 'map-pick-candidates' }, ...cids.map((c) => {
       const detail = describe(c);
-      return h('button', { class: 'btn', onclick: () => done(c), ...point(c) }, cityName(c), detail ? h('small', {}, detail) : null);
+      return h('button', { class: 'btn', onclick: () => choose(c), ...point(c) }, cityName(c), detail ? h('small', {}, detail) : null);
     }));
     const toggle = collapsible ? h('button', { class: 'btn ghost map-list-toggle', 'aria-controls': names.id, onclick: () => { listOverride = names.hidden; updateList(); } }) : null;
     const panel = h('div', { class: 'panel mappick', role: 'dialog', tabindex: '-1', 'aria-label': title },
       h('div', { class: 'mp-head' }, h('h4', {}, title), h('span', { class: 'hint mp-pointer-note' }, note),
         compact && compactMap(g) ? h('span', { class: 'hint mp-pad-note' }, ...padText((key) => `方向键选据点 · ${key('a')} 确定`)) : null),
       h('div', { class: 'chips' }, names, toggle,
-        required ? null : h('button', { class: 'btn ghost', onclick: () => done(null) }, '取消', h('kbd', { 'data-glyph': 'b' }, 'Esc'))));
-    mapPick = { cids: new Set(cids), done, preview }; document.body.classList.add('picking');
+        required ? null : h('button', { class: 'btn ghost', onclick: () => done(null) }, inspect ? '结束侦察' : '取消', h('kbd', { 'data-glyph': 'b' }, 'Esc'))));
+    mapPick = { cids: new Set(cids), done: choose, preview, inspect }; document.body.classList.add('picking');
+    if (inspect) document.body.classList.add('scouting');
     for (const type of blockedEvents) ui.addEventListener(type, blockHud, true);
     layer().append(panel); updateList();
     inputWatch?.observe(document.body, { attributes: true, attributeFilter: ['data-input'] });
@@ -2579,17 +2667,37 @@ async function scoutCity(cid) {
 }
 // 诱纳 / 离间: every enemy officer in one tree — faction, then city, then the officers with their numbers —
 // instead of a city list followed by a second list; hovering a city points it out on the map.
+const lastDiplomaticTargets = new WeakMap();
 function pickEnemyOfficer(act, from) {
   const near = (cid) => (G.roads(from).includes(cid) ? 0 : 1);
+  const remembered = lastDiplomaticTargets.get(g)?.[act];
   return modal(`${act}：选择对象`, (close) => {
     const tree = h('div', { class: 'otree' });
     for (const f of g.factions.filter((x) => x.ruler != null && x.id !== g.player)) {
       const cities = G.holdingsOf(g, f.id).filter((c) => c.officers.length).sort((a, b) => near(a.id) - near(b.id));
       if (!cities.length) continue;
       const grp = h('details', { class: 'tf', open: true }, h('summary', {}, h('i', { class: 'dot', style: { background: colorOf(f.id) } }), factionName(f.id), h('small', {}, `${cities.length}${D.expandedMap ? '据点' : '城'} ${cities.reduce((a, c) => a + c.officers.length, 0)}将`)));
-      for (const c of cities) grp.append(h('details', { class: 'tc', open: near(c.id) === 0 || cities.length <= 2, onmouseenter: () => strategy.highlight(c.id), onmouseleave: () => strategy.highlight(null) },
-        h('summary', {}, cityName(c.id), near(c.id) === 0 ? h('em', {}, '邻接') : null, h('small', {}, `${c.officers.length}将`)),
-        officerTable(g, c.officers, { onPick: (id) => close(id), extra: (id) => (c.officers[0] === id ? '太守' : null), disabled: (id) => (G.isRuler(g, id) ? '君主' : null) })));
+      for (const c of cities) {
+        const active = c.officers.includes(remembered) && !G.isRuler(g, remembered);
+        const details = h('details', { class: 'tc', name: 'diplomacy-city', open: active, onmouseenter: () => strategy.highlight(c.id), onmouseleave: () => strategy.highlight(null) },
+          h('summary', {}, cityName(c.id), near(c.id) === 0 ? h('em', {}, '邻接') : null, h('small', {}, `${c.officers.length}将`)));
+        const mount = () => {
+          if (details.querySelector('table')) return;
+          details.append(officerTable(g, c.officers, { selected: active ? new Set([remembered]) : null,
+            onPick: (id) => {
+              const targets = lastDiplomaticTargets.get(g) ?? {};
+              targets[act] = id; lastDiplomaticTargets.set(g, targets); close(id);
+            }, extra: (id) => [c.officers[0] === id ? '太守' : null, remembered === id ? '上次' : null].filter(Boolean).join(' · '),
+            disabled: (id) => G.isRuler(g, id) ? '君主' : null }));
+        };
+        details.addEventListener('toggle', () => {
+          if (!details.open) return;
+          for (const other of tree.querySelectorAll('.tc[open]')) if (other !== details) other.open = false;
+          mount();
+        });
+        if (active) { mount(); requestAnimationFrame(() => details.querySelector('tr.on')?.scrollIntoView({ block: 'nearest' })); }
+        grp.append(details);
+      }
       tree.append(grp);
     }
     return [h('p', { class: 'hint' }, `${act === '诱纳' ? '劝诱敌将投奔我军' : '散布流言，降低敌将忠诚'}；忠诚越低越容易成功。点表头可排序。`), tree,
@@ -2849,16 +2957,24 @@ async function command(cid, act) {
     case '侦察': {
       if (!(await sure('侦察', '开始侦察，可连续查看各城。'))) return;
       await spend({ ok: true, msg: '开始侦察各城', quiet: true }, cid);
+      const inspect = (target) => {
+        if (g.cities[target].faction !== g.player && g.cities[target].faction !== NONE) {
+          scoutCityIntel(g, g.cities[target]); strategy.refresh(g);
+        }
+        sel = target; strategy.select(target); hud();
+      };
+      if (compactMap(g)) {
+        await pickOnMap('侦察哪座城？', g.cities.map((x) => x.id), undefined, { from: cid, compact: true, inspect, note: '点选城市，在城池面板查看情报' });
+        hud();
+        return;
+      }
       while (true) {
         const target = await pickCityMap('侦察哪座城？', g.cities.map((x) => x.id), undefined, true);
         if (target == null) {
           if (await confirmBox('结束侦察', '结束本次侦察？已消耗的命令书不会返还。')) return;
           continue;
         }
-        if (g.cities[target].faction !== g.player && g.cities[target].faction !== NONE) {
-          scoutCityIntel(g, g.cities[target]); strategy.refresh(g);
-        }
-        sel = target; strategy.select(target); hud();
+        inspect(target);
         if (!(await scoutCity(target))) return;
       }
     }
@@ -3151,7 +3267,9 @@ async function fieldWar(w, humanSide, { after = { kind: humanSide === 'att' ? 'a
   const resources = Promise.all([
     loadWarGround(g.month, w.city, { flat: warFlat, siege: !!field.siege, refined: !!field.approaches?.barriers })
       .catch((e) => { console.warn('战场材质无法读取，使用备用地形', e); return null; }),
-    loadFieldSprites(), loadOfficerMarch(field.alive.map((u) => u.id)),
+    loadFieldSprites(), loadOfficerMarch(field.alive.map((u) => u.id), field.g, () => {
+      if (war?.field === field) war.queueMarchRefresh();
+    }),
   ]);
   audio.prepareBgm('bgm-battle');
   const [[ground]] = await Promise.all([resources, fading]);
@@ -3159,7 +3277,12 @@ async function fieldWar(w, humanSide, { after = { kind: humanSide === 'att' ? 'a
   warCtx = { w, side: humanSide, start, after, field };
   strategy.setSeason(g.month, true); // the shared season uniforms on this month before the battle scenes read them
   const ui = warUi(field);
-  war = createWarView({ T, audio, ui, sprites, ground, flat: warFlat, yaw, prepareSkirmish: (res) => prepareSkirmish(field, res.pending),
+  war = createWarView({ T, audio, ui, sprites, ground, flat: warFlat, yaw,
+    autoEnd: () => !!(field.human && !field.pool[field.human] && field.turn === field.human
+      && !war.st.deploying && !war.st.busy && war.st.cast == null && !war.st.confirm && !war.st.strike
+      && !war.st.menu && !war.st.atkList && !war.st.moveAsk
+      && field.siege?.revision >= CORNER_LAYOUT_REVISION && mode === war && !blocking() && !dialogOpen()),
+    prepareSkirmish: (res) => prepareSkirmish(field, res.pending),
     onSkirmish: (a, d, res, terrain, ready) => cutIn(field, a, d, res, terrain, ready) }, field);
   warNav?.dispose(); warNav = war.flat ? null : createWarNav(war, document.body); // on <body>: a HUD redraw clears #ui
   await prewarm(war); // under the fade
@@ -3281,6 +3404,9 @@ function warUi(field) {
   return {
     log: (x) => { const box = $('.logbox'); if (box) box.prepend(h('p', { html: x })); if (PHONE) toast(x, 2400); },
     warOverview(on) { $('.warzoom .overview')?.setAttribute('aria-pressed', String(on)); $('#tip').hidden = true; },
+    warRosterSelection(u) {
+      for (const button of $$('.war-roster-rail button')) button.setAttribute('aria-pressed', String(Number(button.dataset.id) === u?.id));
+    },
     warHud(s) {
       $('.warbar')?.remove();
       $('.war-zones')?.remove();
@@ -3304,6 +3430,15 @@ function warUi(field) {
       $('.wardock')?.remove();
       $('.warzoom')?.remove();
       const act = s.myTurn && !s.deploying, canSelect = s.myTurn || s.deploying;
+      const roster = $('.war-roster-rail');
+      if (roster) roster.remove();
+      if (localOpening && canSelect && human) {
+        const units = field.alive.filter(u => field.controls(u));
+        if (units.length) root().append(h('div', { class: 'panel war-roster-rail', role: 'group', 'aria-label': '我军点将' },
+          ...units.map(u => h('button', { class: 'btn', 'data-id': u.id, 'aria-pressed': String(war?.st.sel === u),
+            title: `兵 ${field.O(u.id).soldiers}，体 ${field.O(u.id).hp}`, onclick: () => focusWarOfficer(war, u) },
+          `${u.commander ? '★' : ''}${name(u.id)}`))));
+      }
       const zoomByTurn = !PHONE && !warFlat;
       const zoom = localOpening ? h('div', { class: 'panel warzoom', role: 'group', 'aria-label': '战场缩放' },
         h('button', { class: 'btn icon', 'aria-label': '缩小战场', title: '缩小战场（−）', onclick: () => war?.zoom(260) }, '−'),
@@ -3707,7 +3842,13 @@ async function warShop(field, u) {
     if (item == null) return;
     const warning = D.equipment[item].kind === 'weapon' && G.boundRulerWeapon(g, u.id) ? '更换后当前专属武器消失，无法再次获得。' : '';
     if (!(await confirmBox('武器店', `为${name(u.id)}购买${D.equipment[item].name}，从军资金支付 ${D.equipment[item].price}金。${warning}`))) return;
+    const previous = field.O(u.id).weapon;
     view.shop(u, item, { held: true });
+    if (field.O(u.id).weapon !== previous) {
+      const style = marchWeaponMotion(field.g, field.O(u.id), sprites[`march-${u.id}`]);
+      if (style) await loadBattleWeapon(style);
+      view.refreshMarch(u);
+    }
   } finally { view.hold(false); }
 }
 
@@ -3775,16 +3916,22 @@ async function cutIn(field, a, d, res, terrain, ready = prepareSkirmish(field, r
   } finally { restore(); }
 }
 // 单挑 cut: letterbox, white flash and the 单挑 mark, then the duel scene; the reverse on exit.
-async function loadDuelActor(id, details) {
-  if (id === 24 && officerMotion(id) === 'b-guojia-motion') return loadGuoJiaDuel(details);
-  await loadConfiguredMotion(id, details);
-  await loadDuelStrip(id, details);
+async function loadDuelActor(game, { id, eq }, details) {
+  let personal;
+  if (id === 24 && officerMotion(id) === 'b-guojia-motion') personal = await loadGuoJiaDuel(details);
+  else {
+    await loadConfiguredMotion(id, details);
+    personal = await loadDuelStrip(id, details) ?? sprites[`duel-${id}`];
+  }
+  const style = replacementWeaponMotion(game, id, eq.wgrp, personal);
+  if (style) await loadBattleWeapon(style);
+  return personal;
 }
 function duelStage() {
   const cine = $('#cine');
   async function prepare(battle) {
     const details = duelDetails();
-    const [a, d] = await Promise.all(['a', 'd'].map(side => loadDuelActor(battle.side[side].id, details))
+    const [a, d] = await Promise.all(['a', 'd'].map(side => loadDuelActor(battle.g, battle.side[side], details))
       .concat(battleSides.map(side => loadDuelStrip(side, details))));
     return { a, d };
   }
@@ -3970,7 +4117,7 @@ const io = {
     audio.prepareBgm('bgm-battle');
     audio.cue('cue-sortie'); // the original plays 出阵's phrase for an AI attack on the player too
     const aid = w.support ? `<br>${factionName(w.support.faction)}自${cityName(w.support.city)}派${w.support.ids.map(name).join('、')}参战。` : '';
-    await message('敌军来袭', `${factionName(w.attacker)}军${w.att.ids.length}将由${name(w.att.ids[0])}统率，自${cityName(w.from)}来攻${cityName(w.city)}！<br>${factionName(w.defender)}军由太守${name(w.def.ids[0])}守城。${aid}`, w.att.ids[0], 'angry');
+    await message('敌军来袭', `${factionName(w.attacker)}军${w.att.ids.length}将由${name(w.att.ids[0])}统率，自${cityName(w.from)}来攻${cityName(w.city)}！<br>${factionName(w.defender)}军由太守${name(w.def.ids[0])}守城。${aid}`, w.def.ids[0], 'grief');
     await fieldWar(w, 'def', { after: { kind: 'def', faction: budget?.faction ?? w.attacker, pts: budget?.pts ?? 0 } });
   },
   offerSupport(w, plan) {

@@ -6,6 +6,7 @@ import { EQUIPMENT_ICONS, ensureFemaleGear, equipmentIconUrl } from './core/equi
 import { DUEL_SKILLS } from './core/duel-skills.js';
 import { SKILL_VISUALS } from './core/skill-visuals.js';
 import { SPECIAL_TROOPS } from './core/troop-specialties.js';
+import { TROOP_LOOKS } from './core/troop-looks.js';
 
 const $ = (id) => document.getElementById(id);
 if (matchMedia('(max-width: 720px)').matches) $('version-settings').open = false;
@@ -552,12 +553,20 @@ if (base) {
     });
     const openingForms = (draft.factions ?? []).map((f, index) => {
       const opening = el('form'), city = data.cities[f.city];
-      opening.append(el('h3', {}, `${f.name} · ${city.name}开局资源`), el('div', { class: 'form-grid' },
-        ...[['gold', '金币'], ['rice', '粮食'], ['reserve', '后备兵']].map(([key, label]) => field(`${f.name}开局${label}`, input(key, city[key], 0, 9999)))), formButtons('应用开局资源'));
+      opening.append(el('h3', {}, `${f.name} · ${city.name}开局设置`), el('div', { class: 'form-grid' },
+        ...[['gold', '金币'], ['rice', '粮食'], ['reserve', '后备兵']].map(([key, label]) => field(`${f.name}开局${label}`, input(key, city[key], 0, 9999))),
+        ...[['soldier', '步兵外观'], ['cavalry', '骑兵外观']].map(([kind, label]) => field(label,
+          select(kind, [['', '默认'], ...Object.entries(TROOP_LOOKS[kind]).map(([key, [label]]) => [key, label])], f.troops?.[kind] ?? '')))),
+        formButtons('应用开局资源'));
       markForm(opening);
       opening.addEventListener('submit', (event) => {
         event.preventDefault(); const fd = new FormData(opening);
-        update((d) => { d.factions[index].opening = Object.fromEntries(['gold', 'rice', 'reserve'].map((key) => [key, number(fd, key)])); }, '开局资源已应用到草稿');
+        update((d) => {
+          const f = d.factions[index];
+          f.opening = Object.fromEntries(['gold', 'rice', 'reserve'].map((key) => [key, number(fd, key)]));
+          const looks = Object.fromEntries(Object.keys(TROOP_LOOKS).map(kind => [kind, fd.get(kind)]).filter(([, value]) => value));
+          if (Object.keys(looks).length) f.troops = looks; else delete f.troops;
+        }, '开局设置已应用到草稿');
       });
       return opening;
     });

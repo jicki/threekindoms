@@ -21,7 +21,7 @@ function fixture(kind, defense, enhanced, values = {}) {
 
 test('原版灾害保留原结算及事件标记', () => {
   try {
-    for (const [defense, land, result] of [[0, 750, 0], [20, 900, 4], [80, 800, 8], [99, 1000, 0]]) {
+    for (const [defense, land, result] of [[0, 750, 0], [20, 900, 4], [80, 800, 8], [99, 1000, 10]]) {
       const { g, city } = fixture('drought', defense, false);
       const hit = G.disaster(g, 'drought');
       assert.equal(city.land, land); assert.deepEqual(hit, [[0, result]]);

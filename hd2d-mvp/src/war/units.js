@@ -7,6 +7,7 @@ import { unitTex, canvasTex } from '../pixel.js';
 import { litSprite, shadowCaster, sunYaw, silhouetteNormals } from '../sprite3d.js';
 import { xraySprite } from '../seethrough.js';
 import { name, data } from '../core/game.js';
+import { marchStrip } from '../weapon-motion.js';
 import { markFigure, tween } from './shared.js';
 
 export function makeUnits(wv) {
@@ -65,7 +66,7 @@ export function makeUnits(wv) {
   // his heading relative to the camera, mirrored for leftward headings, walking frames stepped by distance.
   // Without one he is the single side sprite, flipped left or right.
   function addUnit(u) {
-    const g = new THREE.Group(), lk = look(u.side), march = sprites[`march-${u.id}`] || sprites[`march-${lk}`];
+    const g = new THREE.Group(), lk = look(u.side), march = marchStrip(sprites, field.g, field.O(u.id), lk);
     let tex, ntex = null, frames = null, aspect, bh, n = 1;
     if (march) {
       const { meta } = march; frames = meta.frames;
@@ -99,7 +100,7 @@ export function makeUnits(wv) {
     // The tag stands just over the top of his picture (a mounted figure is ~0.9 tall, not FIGURE), so it reads as his and a leader line from it lands on him.
     const top = BASE_H + ob.y1 * bh * 0.95, label = new CSS2DObject(el); label.position.set(0, top + 0.26, 0); g.add(label);
     body.userData.unit = u;
-    views.set(u, { size, top, quad: { w: bh * aspect, h: bh, ob }, opa: 1, ring: [base, disc], g, bill, body, caster, shadow, xray, el, label, bob: r(600) / 100, face: lk === 'defender' ? -1 : 1, flip: lk === 'defender' ? -1 : 1, moving: false, walk: false,
+    views.set(u, { march, size, top, quad: { w: bh * aspect, h: bh, ob }, opa: 1, ring: [base, disc], g, bill, body, caster, shadow, xray, el, label, bob: r(600) / 100, face: lk === 'defender' ? -1 : 1, flip: lk === 'defender' ? -1 : 1, moving: false, walk: false,
       heading: new THREE.Vector3(lk === 'defender' ? -1 : 1, 0, 0), stride: 0, tex, ntex, frames, frame: -1 });
     place(u); tag(u);
     if (wv.tacticalOn) roundelShow(u, views.get(u), true);
@@ -246,6 +247,14 @@ export function makeUnits(wv) {
     });
     for (const v of views.values()) if (v.g === g && v.frames) { v.tex.dispose(); v.ntex?.dispose(); } // his own clones of the march strip and its normals
   };
+  function refreshMarch(u) {
+    const prev = views.get(u);
+    if (!prev || u.gone || prev.march === marchStrip(sprites, field.g, field.O(u.id), look(u.side))) return;
+    drop(prev.g); addUnit(u);
+    const view = views.get(u);
+    view.heading.copy(prev.heading); view.flip = prev.flip; view.face = prev.face;
+    if (wv.terrainOn) view.label.visible = false;
+  }
   // Fallen, captured or withdrawn units sink and fade out instead of vanishing on the spot.
   function removeGone() {
     let kongLeft = false;
@@ -295,5 +304,5 @@ export function makeUnits(wv) {
   // Only those still on the field: a resumed war keeps in field.units the generals who fell, were taken
   // or withdrew, for the settlement and the ambush's index, and they have no figure or name tag (D39, 2026-11-10).
   { const t = performance.now(); for (const u of field.units) if (!u.gone) addUnit(u); performance.measure('war:units', { start: t }); }
-  return { views, look, addUnit, place, tag, qimenNote, holdNote, figureBox, declutter, drop, removeGone, roundelOf, roundelShow, showRoundels, FIGURE, BASE_GEO, FILL, disposeUnits };
+  return { views, look, addUnit, place, tag, qimenNote, holdNote, figureBox, declutter, drop, refreshMarch, removeGone, roundelOf, roundelShow, showRoundels, FIGURE, BASE_GEO, FILL, disposeUnits };
 }

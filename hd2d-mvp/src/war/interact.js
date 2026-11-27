@@ -63,6 +63,7 @@ export function makeInteract(wv) {
   const recastOf = (u) => { const l = controls(u) ? lastCast.get(u) : null; return l && field.strategies(u).some((x) => x.id === l.id) ? l : null; };
   function showOptions() {
     clearMarks(); clearPreview();
+    ui.warRosterSelection?.(st.sel);
     const u = st.sel;
     if (st.cast == null && !st.busy) unframeCast(); // the target choice is over (cast, cancelled, another general picked): the view as it was
     if (st.peek && (st.peek.gone || !u || u.gone || !controls(u) || field.over)) st.peek = null;

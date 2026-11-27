@@ -146,7 +146,10 @@ export function bakeGround(G, F, trees) {
     return smooth(0.62, 0.74, n2(x, y, 7) * 0.8 + n1(x, y) * 0.3 + band) * (terrain === 1 ? 0.5 : 0.75);
   }, 1);
   // a fortress yard: flagstones across the board, broken into the meadow at its rim
-  if (terrain === 5) lay(g, F, G, 'paving', (i, j) => { const [x, y] = xy(i, j), d = Math.max(-x, x - GW, -y, y - GH); return smooth(0.9, 0.2, d + (n1(x, y) - 0.5) * 0.9); }, 2);
+  if (terrain === 5) lay(g, F, G, 'paving', (i, j) => {
+    const [x, y] = xy(i, j), d = Math.max(-x, x - GW, -y, y - GH);
+    return d <= 0 ? 1 : smooth(1.1, 0, d);
+  }, 2);
   // woods: their floor under and round the crowns
   lay(g, F, G, 'forest-floor', (i, j) => smooth(0.25, 0.45, wood[j * w + i] + (n1(...xy(i, j)) - 0.5) * 0.2), 3);
   for (const t of trees) if (!onBoard(t.x, t.y)) { /* the country's groves: floor painted under each */ }
@@ -160,6 +163,7 @@ export function bakeGround(G, F, trees) {
   if (G.season.snow) lay(g, F, G, 'snow', (i, j) => {
     // on the board: a thin, broken cover, trodden away where the lines meet; drifts lie deeper beyond it
     const [x, y] = xy(i, j), on = onBoard(x, y), b = on ? 0.2 + smooth(5, 1, Math.abs(x - GW / 2)) * 0.3 : 0;
+    if (terrain === 5 && on) return 0;
     const v = n2(x * 2.2, y * 2.2, 31) * 0.55 + n1(x * 1.7, y * 1.7) * 0.45 + 0.3 - b;
     return smooth(0.3, 0.7, v) * (on ? 0.75 : 1) * (1 - pool[j * w + i]);
   }, 7);

@@ -32,6 +32,7 @@
       "main.js",
       "preload.cjs",
       "window-state.cjs",
+      "release-check.cjs",
       "app/**/*",
       "package.json"
     ],

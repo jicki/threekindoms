@@ -4,6 +4,7 @@ import { WEAPON_CATEGORIES, validEquipmentIcon } from './equipment.js';
 import { DUEL_SKILLS } from './duel-skills.js';
 import { SPECIAL_TROOPS } from './troop-specialties.js';
 import { SKILL_VISUALS } from './skill-visuals.js';
+import { TROOP_LOOKS } from './troop-looks.js';
 import { expandedNodes } from './expanded-map.js';
 import { PASSIVES } from './battle-rules.js';
 export const SCENARIO_FORMAT = 1;
@@ -142,7 +143,7 @@ export function validateScenario(s, base, { draft = false } = {}) {
   array(factions, '新势力', 3);
   const homes = new Set(), factionRulers = new Set(base.factions.map((f) => f.ruler));
   for (const [i, f] of factions.entries()) {
-    obj(f, '新势力'); keys(f, ['id', 'name', 'ruler', 'city', 'aiProfile', 'opening'], '新势力');
+    obj(f, '新势力'); keys(f, ['id', 'name', 'ruler', 'city', 'aiProfile', 'opening', 'troops'], '新势力');
     if (f.id !== base.factions.length + i) fail('新势力编号不连续');
     text(f.name, '势力名称');
     integer(f.ruler, '势力君主', 0, maxOfficer); integer(f.city, '势力开局城市', 0, base.cities.length - 1);
@@ -150,6 +151,12 @@ export function validateScenario(s, base, { draft = false } = {}) {
     if (f.opening !== undefined) {
       obj(f.opening, '开局资源'); keys(f.opening, ['gold', 'rice', 'reserve'], '开局资源');
       for (const key of ['gold', 'rice', 'reserve']) if (f.opening[key] !== undefined) integer(f.opening[key], '开局资源', 0, 9999);
+    }
+    if (f.troops !== undefined) {
+      obj(f.troops, '兵队外观'); keys(f.troops, Object.keys(TROOP_LOOKS), '兵队外观');
+      for (const [kind, look] of Object.entries(f.troops)) {
+        if (typeof look !== 'string' || !Object.hasOwn(TROOP_LOOKS[kind], look)) fail('兵队外观与兵种不匹配');
+      }
     }
     if (base.cities[f.city].faction !== base.factions.length || base.cities[f.city].officers.length || homes.has(f.city)) fail('新势力须占用不同的原版无主空城');
     if (factionRulers.has(f.ruler)) fail('势力君主重复');
@@ -305,7 +312,7 @@ export function applyScenario(base, scenario, { draft = false } = {}) {
     const neutral = base.factions.length + extraFactions.length;
     for (const city of d.cities) if (city.faction === base.factions.length) city.faction = neutral;
     for (const f of extraFactions) {
-      d.factions.push({ id: f.id, name: f.name, ruler: f.ruler, aiProfile: f.aiProfile });
+      d.factions.push({ id: f.id, name: f.name, ruler: f.ruler, aiProfile: f.aiProfile, ...(f.troops ? { troops: { ...f.troops } } : {}) });
       Object.assign(d.cities[f.city], f.opening ?? {}, { faction: f.id });
     }
     d.rules.turn_orders = d.rules.turn_orders.map((order, index) => order.flatMap((id, at) => {

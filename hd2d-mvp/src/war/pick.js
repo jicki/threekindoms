@@ -206,7 +206,8 @@ export function makePick(wv) {
     if (ground && !wv.view.tactical && (!freeTarget(cell) || wall) && !(cell && field.unitAt(cell.x, cell.y))) {
       // A general behind a hill shows through it as a silhouette in his side's colour (units.js xray): the silhouette is his too.
       if (!freeTarget(cell)) for (const hit of hits) { const u = hit.object.userData.unit, v = views.get(u); if (hit.distance > ground.t && v?.xray.visible && !v.fading && inside(u.x, u.y) && opaque(hit)) return { x: u.x, y: u.y, behind: true }; }
-      const c = wv.st.deploying ? (wv.st.sel ? markedBehind(ray.ray, ground.t) : null) : wv.st.cast == null && wv.st.sel?.side === human ? markedBehind(ray.ray, ground.t) : null;
+      const canPickBehind = wv.st.deploying ? !!wv.st.sel : wv.st.cast == null && wv.st.sel?.side === human;
+      const c = wall && canPickBehind ? markedBehind(ray.ray, ground.t) : null;
       if (c) return c;
     }
     return cell;

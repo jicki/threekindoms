@@ -272,6 +272,14 @@ body.phone .toast.out { transform: translateY(-8px); }
 body.phone .aiturn { bottom: auto; top: calc(var(--gt) + 40px); }
 body.phone .qnotice { bottom: calc(var(--gb) + var(--hit) + 12px); }
 body.phone.picking #ui > :is(.endturn, .dock, .citypanel) { display: none; }
+body.phone.scouting #ui > .citypanel { display: block; width: min(340px, 46vw); max-height: 44vh; overflow-y: auto; overscroll-behavior: contain; }
+body.phone.scouting #ui > .citypanel > .roster { display: block; }
+body.phone.scouting .citypanel .mapfocusbtn, body.phone.scouting .citypanel header::after { display: none; }
+body.phone .war-roster-rail, body.phone.flat2d .war-roster-rail { top: calc(var(--gt) + 92px); left: var(--g); max-height: min(28vh, 146px); }
+body.phone .war-roster-rail .btn { min-height: var(--hit); font-size: 13px; }
+@media (max-width: 620px), (max-height: 360px) {
+  body.phone .war-roster-rail, body.phone.flat2d .war-roster-rail { display: none; }
+}
 body.phone.city-open .dock .acts { display: none; }
 body.phone .mappick { z-index: 16; }
 @media (max-width: 760px) { body.phone:has(.dock .acts:not([hidden])) .citypanel { display: none; } }

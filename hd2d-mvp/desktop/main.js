@@ -8,12 +8,22 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { fitBounds } = require('./window-state.cjs');
+const { latestDesktopRelease, RELEASE_API, RELEASES } = require('./release-check.cjs');
 
 const ROOT = path.join(__dirname, 'app');
 const ORIGIN = 'app://game';
 const smokeDir = (process.argv.find((a) => a.startsWith('--smoke=')) || '').slice(8) || null;
 const devTools = !app.isPackaged || process.argv.includes('--devtools');
 const BOOT_LIMIT = 90; // seconds to the title before the player is told; a slow disk with software GL takes long, not this long
+let latestReleaseRequest = null;
+function latestRelease() {
+  if (!latestReleaseRequest) latestReleaseRequest = (async () => {
+    const response = await net.fetch(RELEASE_API, { signal: AbortSignal.timeout(10000), redirect: 'error', headers: { Accept: 'application/vnd.github+json' } });
+    if (!response.ok) throw new Error(`检查更新失败（HTTP ${response.status}）`);
+    return latestDesktopRelease(app.getVersion(), await response.json());
+  })().finally(() => { latestReleaseRequest = null; });
+  return latestReleaseRequest;
+}
 
 // One process per profile, taken before anything below touches it. Two would share Local Storage/leveldb: the one that
 // finds it locked has Chromium destroy the database, which succeeds if the holder exits within seconds, and every save
@@ -246,6 +256,9 @@ app.whenReady().then(() => {
   };
   ipcMain.handle('game:fullscreen', (event) => { if (!validSender(event)) return false; const w = BrowserWindow.fromWebContents(event.sender); if (!w) return false; w.setFullScreen(!w.isFullScreen()); return w.isFullScreen(); });
   ipcMain.handle('game:quit', (event) => { if (!validSender(event)) return false; BrowserWindow.fromWebContents(event.sender)?.close(); return true; });
+  ipcMain.handle('game:version', (event) => validSender(event) ? { version: app.getVersion(), commit: buildCommit === 'unknown' ? null : buildCommit } : null);
+  ipcMain.handle('game:check-update', (event) => validSender(event) ? latestRelease() : null);
+  ipcMain.handle('game:open-releases', (event) => validSender(event) ? shell.openExternal(RELEASES) : null);
   const win = createWindow();
   log('window created');
   if (smokeDir) { mkdirSync(smokeDir, { recursive: true }); smoke(win); }

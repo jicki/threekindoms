@@ -556,6 +556,51 @@ export function createDuelView(T, sprites = {}, audio) {
     for (const [f, ms] of c.slice(1)) { show(R, f); await wait(ms); }
     R.loop = 'idle'; show(R, 'idle_a');
   }
+  // 优先用武将自己的兵器特写。通用动作只有整个人物帧，以当前兵器类别画小像素兵器。
+  async function spinWeapon(R, weapon) {
+    const own = R.strip?.extra?.meta.frames.includes('weapon');
+    const prop = own ? looseWeapon(R, R.strip, false).g : new THREE.Group();
+    if (!own) {
+      const length = { sword: 0.92, blade: 1.15, spear: 1.66 }[weapon];
+      const tex = canvasTex(48, 8, (g) => {
+        g.fillStyle = '#39251a'; g.fillRect(1, 3, 43, 3);
+        g.fillStyle = '#946c39'; g.fillRect(2, 4, 40, 1);
+        const edge = weapon === 'spear' ? 37 : weapon === 'blade' ? 14 : 17;
+        g.fillStyle = '#687780'; g.fillRect(edge, 2, 46 - edge, 4);
+        g.fillStyle = '#f2e9d3'; g.fillRect(edge + 1, 2, 44 - edge, 1);
+        g.fillRect(45, 3, 2, 2);
+        g.fillStyle = '#dfac57'; g.fillRect(edge - 2, 1, 2, 6);
+        if (weapon === 'blade') g.fillRect(43, 1, 2, 2);
+      });
+      prop.add(billboard(tex, length, length / 6, R.face < 0));
+      scene.add(prop);
+    }
+    prop.name = 'duel-weapon-spin';
+    try {
+      await tween(480, (k) => {
+        prop.position.set(R.g.position.x + R.face * 0.34, R.g.position.y + 1.73 + 0.53 * Math.sin(Math.PI * k), R.g.position.z + 0.28);
+        prop.rotation.z = R.face * 6 * Math.PI * k;
+      });
+    } finally { scene.remove(prop); release([prop], scene); }
+  }
+  async function feintExchanges(me, foe, hitFrame) {
+    // 前两次只表现试探交击，第三次才交给原有的伤害、音效和受击结算。
+    const start = me.g.position.x, idle = foe.loop;
+    foe.loop = null;
+    for (let i = 0; i < 2; i++) {
+      const step = (i === 0 ? 0.28 : 0.18) * me.dir;
+      show(me, 'feint_ready'); show(foe, 'feint_ready');
+      await tween(85, (k) => { me.g.position.x = start - step * Math.sin(Math.PI * k); });
+      show(me, hitFrame); show(foe, 'feint_back');
+      audio?.sfx(CONTACT.feint);
+      if (fx) {
+        const p = tipOf(me, hitFrame); p.x = (me.g.position.x + foe.g.position.x) / 2; p.y = 1.38 + i * 0.22;
+        sparkBurst(scene, p, 5, i ? '#ffe3a1' : '#b9d9ff', tween);
+      }
+      await wait(70);
+    }
+    show(foe, 'idle_a'); foe.loop = idle;
+  }
   async function swing(me, foe, a, ctx) {
     const cmd = a.cmd, dir = me.dir;
     const tier = a.dmg > 0 ? (cmd === 'feint' ? 'light' : cmd === 'desperate' ? 'heavy' : 'normal') : a.hit ? 'graze' : null;
@@ -566,9 +611,15 @@ export function createDuelView(T, sprites = {}, audio) {
     // Horses never close nearer than head-to-chest; a short sword reaches less far than a glaive.
     const strikeX = foe.g.position.x - dir * Math.max(MIN_GAP, reach(me, hitFrame) - depth), preX = strikeX - dir * (cmd === 'feint' ? 0.3 : 0.65);
     const z0 = me.g.position.z;
-    // From his mark the drive in starts where he stands (a ride up of half a stride is a twitch and a puff of
-    // dust); he rides up first only from further off than the marks ever are.
-    if ((preX - me.g.position.x) * dir > 1.2) await ride(me, preX);
+    // 两骑在接战前各向中间进半步，落点仍取决于出手帧的武器长度。
+    const approach = (preX - me.g.position.x) * dir;
+    const meet = me.weapon ? Math.min(0.42, Math.max(0, approach - 0.8) / 3) : 0;
+    if (meet > 0.15) await Promise.all([
+      ride(me, me.g.position.x + dir * meet, WALK),
+      ride(foe, foe.g.position.x - dir * meet, WALK),
+    ]);
+    else if (!me.weapon && approach > 1.2) await ride(me, preX);
+    const contactX = strikeX - dir * (meet > 0.15 ? meet : 0);
     me.loop = null; foe.react = null;
     let lunge = null;
     for (const [i, [f, ms, ev]] of c.entries()) {
@@ -577,12 +628,15 @@ export function createDuelView(T, sprites = {}, audio) {
       if (i === goAt && cmd !== 'feint') audio?.sfx('sfx-duel-swing');
       const x0 = me.g.position.x;
       // 攻击 holds its wind-up longer (250 ms, the original takes its time over the swing); it gives a little first.
-      if (i < goAt && /windup|ready/.test(f)) await tween(cmd === 'attack' && i === 0 ? Math.max(ms, 250) : ms, (k) => { me.g.position.x = x0 - dir * (cmd === 'desperate' ? 0.3 : cmd === 'feint' ? 0.05 : 0.12) * easeInBack(k); });
+      if (i < goAt && /windup|ready/.test(f)) {
+        if (i === 0 && cmd === 'attack' && ['sword', 'blade', 'spear'].includes(me.weapon)) await spinWeapon(me, me.weapon);
+        else await tween(cmd === 'attack' && i === 0 ? Math.max(ms, 250) : ms, (k) => { me.g.position.x = x0 - dir * (cmd === 'desperate' ? 0.3 : cmd === 'feint' ? 0.05 : 0.12) * easeInBack(k); });
+      }
       else if (i >= goAt && i <= hitAt) {
-        if (i === goAt && Math.abs(strikeX - x0) > SWING_SLIDE + 0.05) {
+        if (i === goAt && Math.abs(contactX - x0) > SWING_SLIDE + 0.05) {
           // The ground between the marks is covered at a gallop stride, not by sliding the swing's poses: the
           // swing itself moves him only the last SWING_SLIDE.
-          const xa = x0, xb = strikeX - dir * SWING_SLIDE, d = Math.abs(xb - xa);
+          const xa = x0, xb = contactX - dir * SWING_SLIDE, d = Math.abs(xb - xa);
           await tween(Math.max(70, (d / DRIVE) * 1000), (k) => {
             me.g.position.x = lerp(xa, xb, k); me.g.position.z = lerp(z0, LANE, k * 0.7);
             show(me, k < 0.5 ? 'gallop_2' : 'gallop_3');
@@ -595,14 +649,15 @@ export function createDuelView(T, sprites = {}, audio) {
           const ms2 = c.slice(goAt, hitAt + 1).reduce((t, x) => t + x[1], 0), dodge = !a.hit ? foe : null, fx0 = foe.g.position.x;
           if (dodge) { show(foe, 'dodge'); foe.loop = null; }
           // …and takes at least the time the ground needs: a longer drive in holds the last pose until it lands.
-          lunge = tween(Math.max(ms2, (Math.abs(strikeX - x0) / DRIVE) * 1000), (k) => {
-            me.g.position.x = lerp(x0, strikeX, ease(k)); me.g.position.z = lerp(zs, LANE, ease(k)); // the lunge passes on the near side
+          lunge = tween(Math.max(ms2, (Math.abs(contactX - x0) / DRIVE) * 1000), (k) => {
+            me.g.position.x = lerp(x0, contactX, ease(k)); me.g.position.z = lerp(zs, LANE, ease(k)); // the lunge passes on the near side
             if (dodge) foe.g.position.x = fx0 + dir * 0.7 * ease(k);
           });
         }
         await wait(ms);
         if (i === hitAt) {
           await lunge;
+          if (cmd === 'feint' && a.hit && me.weapon) await feintExchanges(me, foe, f);
           if (fx && me.weapon === 'fan') {
             const from = me.g.position.clone().add(new THREE.Vector3(dir * 0.65, 1.03, 0));
             fanSweep(scene, from, foe.g.position, cmd === 'desperate' ? 1.9 : 1.5, tween);
@@ -672,7 +727,7 @@ export function createDuelView(T, sprites = {}, audio) {
   //   silhouette, a 180 ms stop with the struck rider trembling, then 300 ms at 0.35× while he is driven back.
   // A miss carries him on past the foe's near side as the foe sidesteps; he loses his balance and pays the cost.
   // A rider without the third sheet plays it on the stand-ins (ALIAS).
-  const ALLIN = { back: 260, charge: 190, leap: 470, smear: 50, lift: 0.4, stop: 0.18, gap: 2.0 };
+  const ALLIN = { back: 260, charge: 190, leap: 470, smear: 50, stop: 0.18, gap: 2.0 };
   function ghost(R) {
     const src = R.cards.find((c) => c.body.visible)?.body || R.body, m = src.clone(), mat = src.material.clone();
     mat.map = src.material.map.clone(); mat.map.needsUpdate = true; // its own frame offset: the rider moves on to the next pose
@@ -719,7 +774,10 @@ export function createDuelView(T, sprites = {}, audio) {
     if (!a.hit) { show(foe, 'dodge'); foe.loop = null; const f0 = foe.g.position.x; tween(ALLIN.leap, (k) => { foe.g.position.x = f0 + dir * 1.2 * ease(k); }); }
     let ghosts = 0;
     await tween(ALLIN.leap, (k) => {
-      me.g.position.x = lerp(xb, xc, k); me.g.position.z = lerp(z0, LANE, 0.4 + k * 0.5); lift(me, ALLIN.lift * Math.sin(Math.PI * Math.min(1, k * 1.08)));
+      const rise = Math.min(1, k / 0.36), down = Math.max(0, (k - 0.62) / 0.38);
+      me.g.position.x = lerp(xb, xc, k); me.g.position.z = lerp(z0, LANE, 0.4 + k * 0.5);
+      const height = me.weapon ? 0.91 * ((2 - rise) * rise - down * down) : 0.4 * Math.sin(Math.PI * Math.min(1, k * 1.08));
+      lift(me, height);
       if (fx && k > 0.2 + ghosts * 0.22 && ghosts < 3) { ghosts++; ghost(me); }
     });
     // 扑击
@@ -967,6 +1025,10 @@ export function createDuelView(T, sprites = {}, audio) {
   // 缺少落马特写时沿用简化倒地；没有独立空马帧的自定义素材不能用骑乘帧冒充空马。
   async function fallPlain(R, { captured = false } = {}) {
     await wait(160);
+    if (captured && R.strip?.tex.name.startsWith('weapon-') && !R.meta.clips?.loose?.length) {
+      await kneel(R); R.ring.visible = false;
+      return R;
+    }
     if (!R.meta?.flatFall) {
       show(R, 'fall'); if (fx) dustPuff(scene, R.g.position.clone().setY(0.5), 1.0, tween); await wait(420);
     }

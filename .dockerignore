@@ -12,6 +12,8 @@
 !hd2d-mvp/assets/**/*.md
 !hd2d-mvp/assets/regional/
 !hd2d-mvp/assets/regional/*.webp
+!hd2d-mvp/assets/regional/troops/
+!hd2d-mvp/assets/regional/troops/*.png
 !hd2d-mvp/assets/portrait-refresh/
 !hd2d-mvp/assets/portrait-refresh/*.webp
 !hd2d-mvp/assets/portrait-refresh/*.png

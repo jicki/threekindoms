@@ -253,7 +253,7 @@ export function disaster(g, kind) {
     if (g.enhancedDisasters === true || g.cityRaids === true) (g.disasterHistory ??= {})[cid] = now;
     if (g.cityRaids === true) (g.disasterFactions ??= {})[c.faction] = now;
     if (g.enhancedDisasters === true) { hit.push([cid, k, enhancedDisaster(g, c, kind, defense, previous === now - 1)]); continue; }
-    if (k === 10) { hit.push([cid, 0]); continue; }
+    if (k === 10) { hit.push([cid, 10]); continue; }
     c.pop -= qLoss(c.pop, k);
     if (kind === 'drought') { c.land -= qLoss(c.land, k); for (const id of c.officers) g.officers[id].soldiers -= qLoss(g.officers[id].soldiers, k); }
     else { c.industry -= qLoss(c.industry, k); c.rice -= hLoss(c.rice, k); }
@@ -340,6 +340,12 @@ export const rulerTaken = (g, f) => {
   const id = g.factions[f].ruler, c = id == null || g.officers[id].status !== SERVING ? null : officerCity(g, id);
   return !!c && c.faction !== f;
 };
+export function activeSearchPreference(g, id) {
+  const entry = Object.entries(D.rules.search_preference).find(([, ids]) => ids.includes(id));
+  const f = entry == null ? null : Number(entry[0]);
+  const ruler = f == null ? null : D.factions[f]?.ruler;
+  return ruler == null || g.factions[f]?.ruler !== ruler || g.officers[ruler].status !== SERVING || rulerTaken(g, f) ? null : f;
+}
 // 0.3.4 and before wrote the prisoner at the head of his captor's city, over the captor's own ruler when he was
 // there too: a record from then gets the ruler back in front (the first of a city's list is its 太守).
 function rulerFirst(g, c) {
@@ -868,10 +874,14 @@ export function search(g, cid, executor) {
   let res = row[r(8)];
   if (res === 8 && retry && head?.ready && r(8) === 0) res = row[r(8)];
   let cand = null;
+  let prefer = null;
   if (!full && (res === 5 || res === 6)) {
     cand = searchCandidate(g, cid);
     if (cand == null) { do res = [1, 1, 2, 2, 8, 8, 8, 8][r(8)]; while (res >= 5); }
-    else if (Object.entries(D.rules.search_preference).some(([f, ids]) => ids.includes(cand))) res = 7;
+    else if (g.officers[cand].status === UNAPPEARED) {
+      prefer = activeSearchPreference(g, cand);
+      if (prefer != null) res = 7;
+    }
   }
   if (full) while (res >= 5) res = row[r(8)];
   const extra = () => { let v; do v = r(256); while (v >= 41); return v; };
@@ -883,8 +893,7 @@ export function search(g, cid, executor) {
   const t = g.officers[cand];
   if (res === 5) { join(g, cid, cand); return { ok: true, msg: `${name(cand)} 愿意出仕`, joined: cand }; }
   if (res === 6) return { ok: true, offer: cand, price: Math.floor((t.hp + t.war + t.int) / 3), msg: `${name(cand)} 要求 ${Math.floor((t.hp + t.war + t.int) / 3)} 金` };
-  const pf = Number(Object.entries(D.rules.search_preference).find(([, ids]) => ids.includes(cand))[0]);
-  const base = c.faction === pf ? 2 : 13, direction = recruitDisposition(D, g, c.faction, cand);
+  const base = c.faction === prefer ? 2 : 13, direction = recruitDisposition(D, g, c.faction, cand);
   const threshold = Math.max(1, Math.min(15, base - direction)), draw = r(16), accept = draw >= threshold;
   if (accept) { join(g, cid, cand); return { ok: true, msg: `${name(cand)} ${draw < base ? '因旧交情愿意出仕' : '被您的仁德打动，愿意出仕'}`, joined: cand }; }
   return { ok: true, msg: `${name(cand)} ${draw >= base ? '因旧怨拒绝出仕' : '拒绝了出仕'}`, refused: cand };

@@ -8,6 +8,7 @@
 import { PHONE } from './phone.js';
 import { spriteFrame } from './assets.js';
 import * as THREE from 'three';
+import { regionalTroopScale, visualTroop } from './core/troop-looks.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { unitTex, canvasTex, rng } from './pixel.js';
 import { backdrop, lightShafts, slash, thrust, bowArrow, fanSweep, sparkBurst, dustPuff, flare, flames, embers, glowTex, animate, skyLit, drop, release, shakeOffset } from './fx.js';
@@ -155,6 +156,28 @@ export function createTacticalView(T, sprites) {
     // men stand on the ground under them: atop a knoll, ankle-deep in a pool
     cellH = (x, y) => (x >= 0 && y >= 0 && x < GW && y < GH && wet(x, y) ? WATER_Y - 0.04 : F.height(x + 0.5, y + 0.5));
   }
+  function castleTerraces(b) {
+    // 城楼平台与原有弓兵阵位对齐。台阶只走可通行地格，单位高度随地格变化。
+    const rise = 0.46, base = cellH, raised = new Map(), group = new THREE.Group();
+    const top = new THREE.MeshStandardMaterial({ color: '#8d8170', roughness: 0.95 });
+    const side = new THREE.MeshStandardMaterial({ color: '#6a6054', roughness: 0.95 });
+    const stone = (width, depth, height, x, y, z) => {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), [side, side, top, side, side, side]);
+      box.position.set(x, y + height / 2, z);
+      box.castShadow = box.receiveShadow = true; box.userData.noSeason = true;
+      group.add(box);
+    };
+    for (const [row, stair] of [[1, 1], [8, 9]]) {
+      stone(3, 3, rise, wx(8), H0, wz(row));
+      for (let y = row - 1; y <= row + 1; y++) for (let x = 7; x <= 9; x++) raised.set(y * GW + x, rise);
+      if (b.map[stair][6] === 0 && b.map[stair][7] === 0) {
+        for (let i = 0; i < 4; i++) stone(0.25, 0.82, rise * (i + 1) / 4, wx(6) - 0.375 + i * 0.25, H0, wz(stair));
+        raised.set(stair * GW + 6, rise / 2);
+      }
+    }
+    group.userData.part = 'castle-terraces';
+    set.add(group); cellH = (x, y) => raised.has(y * GW + x) && x >= 0 && x < GW ? H0 + raised.get(y * GW + x) : base(x, y);
+  }
   function ground(b) {
     const G = tacticalGround(where.month, where.city);
     if (G) return painted(b, G);
@@ -239,6 +262,7 @@ export function createTacticalView(T, sprites) {
     if (set) { set.traverse((o) => o.isCSS2DObject && o.element.remove()); scene.remove(set); }
     set = new THREE.Group(); scene.add(set); units = new Map(); battle = b; marching.clear(); corpses = [];
     ground(b);
+    if (b.castleDef) castleTerraces(b);
     performance.measure('tac:ground', { start: T0 });
     // edge banners mark each side's retreat edge
     const G = tacticalGround(where.month, where.city);
@@ -262,13 +286,13 @@ export function createTacticalView(T, sprites) {
   // ---------- Men ----------
   // Each man is a holder on the ground (his feet at its origin) with a camera-facing plane showing one cell
   // of his strip, a proxy of the same plane turned to the sun that only casts his shadow, and a contact blob.
-  function strips(look, u) {
+  function strips(look, u, appearance) {
     if (u.kind === 'gen') {
       const S = battle.side[u.side], A = riderStrip(sprites, battle.g, S, look);
       const { id } = S;
       return [A || { tex: sprites[`officer-${id}`] || sprites[look] || unitTex(look), meta: null }];
     }
-    const special = u.special && sprites[`troop-${u.special}`];
+    const special = appearance && sprites[`troop-${appearance}`];
     if (special) return [special];
     const k = `troop-${look}-${KIND[u.kind]}`, list = [sprites[k], sprites[`${k}-v2`]].filter(Boolean);
     return list.length ? list : [{ tex: sprites[`${look}-${KIND[u.kind]}`] || sprites[`${look}-soldier`] || unitTex(look, 'soldier'), meta: null }];
@@ -335,7 +359,9 @@ export function createTacticalView(T, sprites) {
   function addUnit(u, look) {
     const g = new THREE.Group(), face = u.side === 'd' ? -1 : 1, r = rng((u.x * 31 + u.y * 7 + (u.side === 'd' ? 500 : 0)) | 0);
     // Squads alternate between the arm's two looks, so a line of them is not one man copied.
-    const body = new THREE.Group(), list = strips(look, u), M = man(list[u.idx % list.length], u.kind, face, r, null);
+    const appearance = visualTroop(battle, u, look);
+    const body = new THREE.Group(), list = strips(look, u, appearance), M = man(list[u.idx % list.length], u.kind, face, r, null);
+    if (sprites[`troop-${appearance}`]) M.holder.scale.multiplyScalar(regionalTroopScale(appearance));
     M.base.set(0, BASE_H, 0.05); M.holder.position.copy(M.base); body.add(M.holder);
     const men = [M];
     const wide = u.kind === 'gen' || u.kind === 'cav';

@@ -20,6 +20,7 @@ chunky texels.
 """
 import argparse, json, os
 from collections import deque
+from colorsys import rgb_to_hsv, hsv_to_rgb
 from PIL import Image, ImageFilter
 
 FRAMES = {
@@ -67,6 +68,9 @@ def turn_clips(kind):
 
 ap = argparse.ArgumentParser()
 ap.add_argument('key'); ap.add_argument('--height', type=int); ap.add_argument('--colors', type=int)
+ap.add_argument('--source', help='显式指定源帧表')
+ap.add_argument('--out-dir', help='输出独立素材，不改动默认兵队索引')
+ap.add_argument('--red', action='store_true', help='额外输出守方红色变体，统一替换靛蓝布料')
 ap.add_argument('--duel', action='store_true', help="key is a 单挑 rider (officer id / attacker / defender): slice its -turn sheet")
 ap.add_argument('--wheel', action='store_true', help="key is a 单挑 rider: slice its -wheel sheet")
 a = ap.parse_args()
@@ -89,10 +93,10 @@ def load(path):
     sheet = Image.open(path).convert('RGBA'); W, H = sheet.size; px = sheet.load()
     for y in range(H):
         for x in range(W):
-            if bg(px[x, y]): px[x, y] = (0, 0, 0, 0)
+            if a.source and px[x, y][3] < 128 or not a.source and bg(px[x, y]): px[x, y] = (0, 0, 0, 0)
             else:
                 r, g, b, al = px[x, y]
-                if r > 120 and b > 120 and g < r - 60 and g < b - 60: px[x, y] = (40, 24, 32, 255)  # pink fringe → outline
+                if not a.source and r > 120 and b > 120 and g < r - 60 and g < b - 60: px[x, y] = (40, 24, 32, 255)  # pink fringe → outline
     return sheet
 
 def main_figure(cell, inner=None):
@@ -143,7 +147,7 @@ def owners(sheet, cw, ch):
             for x, y in pts: own[y * w + x] = cell
     return own
 
-sheet = load(os.path.join(MVP, SRC, f'{a.key}.png'))
+sheet = load(a.source or os.path.join(MVP, SRC, f'{a.key}.png'))
 W, H = sheet.size; cw, ch = W // 4, H // 4; figs = []
 own = owners(sheet, cw, ch)
 m = ch // 8  # figures may stray this far over the grid line
@@ -155,7 +159,10 @@ for i, _ in enumerate(names):
         for x in range(bx0, bx1):
             if own[y * W + x] not in (-1, i): cp[x - bx0, y - by0] = (0, 0, 0, 0)
     c = main_figure(crop, (x0 - bx0, y0 - by0, x0 - bx0 + cw, y0 - by0 + ch))
-    figs.append(c.crop(c.getchannel('A').getbbox()))
+    box = c.getchannel('A').getbbox()
+    if box is None:
+        raise ValueError(f'{a.key} 缺少第 {i + 1} 帧')
+    figs.append(c.crop(box))
 scale = a.height / figs[0].height
 small = []
 for f in figs:
@@ -192,12 +199,29 @@ cellW = int(left + right) + 1; cellH = max(s.height for s in small) + 1; A = int
 strip = Image.new('RGBA', (cellW * len(names), cellH))
 for i, (s, ax) in enumerate(zip(small, anchors)):
     strip.alpha_composite(s, (i * cellW + A - round(ax), cellH - s.height))
-out = os.path.join(MVP, OUT); os.makedirs(out, exist_ok=True)
-strip.save(os.path.join(out, f'{a.key}.png'))
+out = a.out_dir or os.path.join(MVP, OUT)
+os.makedirs(out, exist_ok=True)
 meta = {'kind': kind, 'frames': names, 'cell': [cellW, cellH], 'anchor': A, 'figH': small[0].height,
         'rest': 0 if turn else rest_px(small[names.index('dead')]), 'clips': {} if wheel else turn_clips(kind) if turn else clips(kind)}
-json.dump(meta, open(os.path.join(out, f'{a.key}.json'), 'w'), ensure_ascii=False, indent=1)
-if not a.duel:  # the duel index belongs to slice_duel_frames.py
+def save(key, image):
+    image.save(os.path.join(out, f'{key}.png'), optimize=bool(a.out_dir))
+    with open(os.path.join(out, f'{key}.json'), 'w', encoding='utf-8') as file:
+        json.dump(meta, file, ensure_ascii=False, indent=1)
+        file.write('\n')
+
+save(a.key, strip)
+if a.red:
+    def defender(pixel):
+        r, g, b, alpha = pixel
+        hue, sat, value = rgb_to_hsv(r / 255, g / 255, b / 255)
+        if alpha and 0.53 <= hue <= 0.74 and sat >= 0.28:
+            r, g, b = (round(c * 255) for c in hsv_to_rgb(0.018, sat, value))
+        return r, g, b, alpha
+    palette = {p: defender(p) for p in set(strip.getdata())}
+    strip.putdata([palette[p] for p in strip.getdata()])
+    red_key = a.key[:-5] + '-red-turn' if turn else a.key + '-red'
+    save(red_key, strip)
+if not a.duel and not a.out_dir:  # the duel index belongs to slice_duel_frames.py
     keys = sorted(f[:-5] for f in os.listdir(out) if f.endswith('.json') and f != 'index.json' and not f.endswith('-turn.json'))
     json.dump(keys, open(os.path.join(out, 'index.json'), 'w'))
 print(a.key, len(names), 'frames', 'cell', cellW, cellH, 'figH', small[0].height)

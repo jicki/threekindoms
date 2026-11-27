@@ -69,7 +69,7 @@ export function makeBoard(wv) {
   // The board stands in tiers (war-3d Task 8): plain, sand, wood and village ground 0.3, the river bed 0.05 below it, a hill a
   // flat mesa one step (0.75) above the plain at its rim and a second step above that where all four neighbours are hill too, the
   // castle on a plinth. The rules never read these heights.
-  const TIER = 0.75, PLAIN_Y = 0.3, CASTLE_Y = 0.8;
+  const TIER = refined ? 0.58 : 0.75, PLAIN_Y = 0.3, CASTLE_Y = 0.8;
   const hillCell = (x, y) => terr(Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y))) === MOUNT; // the range runs on past the board's edge
   const court = luoyangCourt(field.siege);
   const paving = townSurface(field, court);

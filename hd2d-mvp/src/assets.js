@@ -135,7 +135,7 @@ export async function loadGridMotion(url, { builtinSize = false, mirrorSide = fa
       return packSpriteStrip({ tex, meta: { frames: names, cell: [cell, cell], anchor: 64, figH: height, body: 104, tips: { strike: [52, 48 - groundShift(9)] }, clips: {}, ...extra } });
     };
     const march = make(['side_stand', 'side_walk_1', 'side_walk_2', 'side_walk_3', 'side_walk_4', 'front_stand', 'front_walk_1', 'front_walk_2', 'front_walk_3', 'front_walk_4', 'back_stand', 'back_walk_1', 'back_walk_2', 'back_walk_3', 'back_walk_4'],
-      [0, 1, 2, 3, 2, 4, 4, 5, 4, 5, 6, 6, 7, 6, 7], { standHeight: height });
+      [0, 1, 2, 3, 2, 4, 4, 5, 4, 5, 6, 6, 7, 6, 7], { standHeight: height, weapon });
     const names = ['idle_a', 'idle_b', 'gallop_1', 'gallop_2', 'gallop_3', 'gallop_4', 'windup', 'strike', 'follow', 'hurt', 'taunt', 'fall', 'dodge', 'downed', 'loose_1', 'loose_2', 'walk_1', 'walk_2', 'walk_3', 'walk_4', 'swing_mid', 'swing_late', 'recover', 'feint_ready', 'feint_jab', 'feint_back', 'allin_windup', 'allin_strike', 'off_balance', 'hit_light', 'recoil_step'];
     const indices = [0, 0, 1, 2, 3, 2, 8, 9, 10, 11, 12, 15, 13, 15, 14, 2, 1, 2, 3, 2, 9, 10, 10, 8, 9, 10, 8, 9, 10, 11, 11];
     const weaponPoses = weapon === 'bow' ? BOW_POSES : weapon === 'fan' ? FAN_POSES : null;
