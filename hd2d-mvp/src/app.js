@@ -298,17 +298,24 @@ const loadTacticalSprites = () => tacticalSprites ??= Promise.all([
 ]).finally(() => { tacticalSprites = null; });
 const squadSprite = { inf: 'soldier', arc: 'archer', cav: 'cavalry' };
 async function loadBattleTroops(battle, looks) {
-  const normal = new Set(), special = new Set();
+  const normal = new Set(), special = new Map();
   // 白兵此时尚未打开布阵界面，先由同一套编队规则列出双方所需的兵类。
   if (!battle.units.length) battle.deploy();
   for (const u of battle.units) {
     const appearance = visualTroop(battle, u, looks[u.side]);
-    if (appearance) special.add(appearance);
+    if (appearance) {
+      if (u.special && u.special !== appearance) special.set(appearance, u.special);
+      else if (!special.has(appearance)) special.set(appearance, null);
+    }
     if (squadSprite[u.kind]) normal.add(`${looks[u.side]}-${squadSprite[u.kind]}`);
   }
   // 单挑背景的观战士兵，以及两种阵营实际出场的兵队。
   for (const side of Object.values(looks)) normal.add(`${side}-soldier`);
-  await Promise.all([...special].map(loadTroop).concat([...normal].map(async (key) => {
+  const specialLoads = Array.from(special, async ([appearance, fallback]) => {
+    await loadTroop(appearance);
+    if (fallback && !sprites[`troop-${appearance}`]) await loadTroop(fallback);
+  });
+  await Promise.all(specialLoads.concat([...normal].map(async (key) => {
     await Promise.all([key, `${key}-v2`].filter((variant) => Array.isArray(troopList) && troopList.includes(variant)).map(loadTroop));
     if (!sprites[`troop-${key}`] && !sprites[`troop-${key}-v2`]) await loadSharedSprites([[key, key]]);
   })));

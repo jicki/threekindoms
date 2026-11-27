@@ -5,7 +5,7 @@ import { newCampaign, startGame } from './game.mjs';
 const scenario = 'builtin-sovereigns-expanded-map';
 const keys = ['regional-soldier-hillman', 'regional-cavalry-elephant', 'regional-soldier-ashigaru', 'regional-cavalry-steppe'];
 
-test('手机白兵加载四套地区外观和正背动作，缺图可回退且不改变编队数值', { timeout: 90000 }, async () => {
+test('手机白兵主辅队加载四套地区外观和正背动作，缺图时轻骑主队回到原动作', { timeout: 90000 }, async () => {
   const game = await startGame({ width: 844, height: 390, touch: true, scenario });
   try {
     for (const [human, broken] of [['a', false], ['d', false], ['a', true]]) {
@@ -20,16 +20,19 @@ test('手机白兵加载四套地区外观和正背动作，缺图可回退且�
         const seen = await page.evaluate(async (human) => {
           const { G, debug, tview } = window.__game;
           const { Tactical } = await import('./src/core/tactical.js');
+          const { SPECIAL_TROOPS } = await import('./src/core/troop-specialties.js');
           const { interfaceScale } = await import('./src/ui-scale.js');
           const g = G.newGame(7, 1, 9), data = G.data(), a = g.factions[7].ruler, d = g.factions[8].ruler;
-          g.eliteTroops = false;
+          g.eliteTroops = true;
+          data.officers[a].troopType = 'lightcav';
+          data.officers[d].troopType = 'infantry';
           for (const id of [a, d]) Object.assign(g.officers[id], { soldiers: 1000, level: 6, war: 90 });
           const make = () => {
             const b = new Tactical(g, a, d, 2, () => 0, { human, factions: { a: 7, d: 8 } });
             b.deploy();
             return b;
           };
-          const snapshot = units => units.map(u => [u.side, u.kind, u.idx, u.x, u.y, u.hp, u.special]);
+          const snapshot = units => units.map(u => [u.side, u.kind, u.idx, u.x, u.y, u.hp, u.special, u.primary]);
           const baseline = snapshot(make().units);
           data.factions[7].troops = { soldier: 'hillman', cavalry: 'elephant' };
           data.factions[8].troops = { soldier: 'ashigaru', cavalry: 'steppe' };
@@ -45,10 +48,11 @@ test('手机白兵加载四套地区外观和正背动作，缺图可回退且�
             const tex = o.material?.map;
             if (tex) textures.add(tex.name || tex.image?.src);
           });
-          const turns = [];
+          const turns = [], selected = [];
           for (const side of ['a', 'd']) {
             for (const kind of ['inf', 'cav']) {
               const u = battle.units.find(u => u.side === side && u.kind === kind);
+              selected.push(u.special ?? null);
               const step = u.y > 0 ? -1 : 1;
               await tview.play({ type: 'move', u, from: [u.x, u.y], to: [u.x, u.y + step] }, {});
               await tview.settle();
@@ -69,16 +73,19 @@ test('手机白兵加载四套地区外观和正背动作，缺图可回退且�
           const sizes = [metric()];
           interfaceScale.cycleLabels(); sizes.push(metric());
           interfaceScale.cycleLabels(); sizes.push(metric());
-          return { baseline, actual, textures: [...textures].filter(Boolean), turns, sizes };
+          return { baseline, actual, textures: [...textures].filter(Boolean), turns, sizes, selected,
+            sourceSprites: [SPECIAL_TROOPS.lightcav.sprite, SPECIAL_TROOPS.infantry.sprite] };
         }, human);
         assert.deepEqual(seen.actual, seen.baseline);
+        assert.deepEqual(seen.selected, [null, seen.sourceSprites[0], seen.sourceSprites[1], null]);
         for (const [i, base] of keys.entries()) {
           const key = (i < 2) === (human === 'a') ? base : `${base}-red`;
           assert.equal(seen.textures.includes(key), !broken || i !== 1, key);
           const hasTurn = seen.turns[i].includes(`${key}-turn`);
           assert.equal(hasTurn, !broken || i > 1, `转向 ${key}`);
         }
-        if (broken) assert.ok(seen.textures.some(url => /attacker-cavalry(?:-v2)?\.png$/.test(url)));
+        const loadedFallback = seen.textures.some(url => url.endsWith(`/${seen.sourceSprites[0]}.png`));
+        assert.equal(loadedFallback, broken, '只在地区侧面图缺失时使用轻骑原动作');
         assert.deepEqual(seen.sizes.map(s => Math.round(100 * s.strength / seen.sizes[0].strength)), [100, 118, 85]);
         for (const s of seen.sizes) assert.ok(s.anchor.every((v, i) => Math.abs(v - seen.sizes[0].anchor[i]) < 0.5),
           `兵种标签偏离原锚点：${seen.sizes[0].anchor} → ${s.anchor}`);

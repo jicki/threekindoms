@@ -335,6 +335,10 @@ test('编辑器可启用或关闭君主被动，发布后玩家按所选设置�
     await content.getByRole('button', { name: '应用修改' }).click();
     assert.equal(await admin.evaluate(() => window.__admin.draft.specialTroops.find((entry) => entry.officer === 254).type), 'shield');
     assert.equal(await admin.evaluate(() => window.__admin.draft.specialTroops.find((entry) => entry.officer === 254).maxSquads), 3);
+    await content.getByLabel('搜索武将').fill('公孙瓒');
+    await content.getByRole('button', { name: /No\.\d+\s+公孙瓒/ }).click();
+    await content.getByLabel('特色兵队', { exact: true }).selectOption('lightcav');
+    await content.getByRole('button', { name: '应用修改' }).click();
     await content.getByLabel('搜索武将').fill('黄夫人'); await content.getByRole('button', { name: /No\.260\s+黄夫人/ }).click();
     assert.equal(await content.getByRole('checkbox', { name: '黄氏巧思' }).isChecked(), true);
     await content.getByAltText('立绘素材预览').evaluate((img) => img.decode());
@@ -357,6 +361,8 @@ test('编辑器可启用或关闭君主被动，发布后玩家按所选设置�
     await content.getByLabel('启用人物关系效果').check();
     assert.equal(await admin.evaluate(() => window.__admin.draft.relationshipEffects), true);
     await admin.getByRole('tab', { name: '君主候选' }).click();
+    await content.getByLabel('地图', { exact: true }).selectOption('expanded');
+    await content.getByLabel('启用新版战场').check();
     const toggle = content.getByLabel('启用君主被动技能'); assert.equal(await toggle.isChecked(), true);
     await toggle.uncheck(); assert.equal(await admin.evaluate(() => window.__admin.draft.rulerPassives), undefined);
     await content.getByLabel('启用君主被动技能').check(); assert.equal(await admin.evaluate(() => window.__admin.draft.rulerPassives), true);
@@ -395,6 +401,30 @@ test('编辑器可启用或关闭君主被动，发布后玩家按所选设置�
       });
       assert.deepEqual(result, [true, '田豫', '白马备战', true, 800, true, true, true, true, true, true, true, true, 'shield', 3]); assert.deepEqual(player.errors, []);
       assert.deepEqual(await player.evaluate(() => window.__game.G.data().factions[7].troops), { soldier: 'hillman', cavalry: 'elephant' });
+      const mainSprites = await player.evaluate(async () => {
+        const { G } = window.__game, g = G.newGame(7, 1, 2);
+        const { Tactical } = await import('./src/core/tactical.js');
+        const { visualTroop } = await import('./src/core/troop-looks.js');
+        const { SPECIAL_TROOPS } = await import('./src/core/troop-specialties.js');
+        const ruler = g.factions[7].ruler, picked = [ruler, 254];
+        return picked.map(id => {
+          Object.assign(g.officers[id], { level: 6, soldiers: 1000 });
+          const b = new Tactical(g, id, g.factions[4].ruler, 2, () => 0, { human: 'a', factions: { a: 7, d: 4 } });
+          b.deploy();
+          const main = b.units.filter(u => u.side === 'a' && u.primary);
+          return {
+            count: main.length,
+            looks: [...new Set(main.map(u => visualTroop(b, u, 'attacker')))],
+            source: [...new Set(main.map(u => Object.keys(SPECIAL_TROOPS).find(type => SPECIAL_TROOPS[type].sprite === u.special)))],
+          };
+        });
+      });
+      assert.equal(mainSprites[0].count, 6);
+      assert.deepEqual(mainSprites[0].source, ['lightcav']);
+      assert.deepEqual(mainSprites[0].looks, ['regional-cavalry-elephant']);
+      assert.equal(mainSprites[1].count, 6);
+      assert.deepEqual(mainSprites[1].source, ['shield', 'lightshield']);
+      assert.deepEqual(mainSprites[1].looks, ['special-soldier', 'unit-soldier-lightshield']);
     } finally { await player.context().close(); }
     await admin.getByRole('tab', { name: '人物关系' }).click();
     await content.getByLabel('启用人物关系效果').uncheck();

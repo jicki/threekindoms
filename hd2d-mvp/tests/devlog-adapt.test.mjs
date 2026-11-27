@@ -7,6 +7,7 @@ import { applyScenario, validateScenario } from '../src/core/scenario.js';
 import { loadScenario } from '../src/core/scenario-store.js';
 import { Tactical } from '../src/core/tactical.js';
 import { visualTroop } from '../src/core/troop-looks.js';
+import { SPECIAL_TROOPS } from '../src/core/troop-specialties.js';
 import { setCity } from '../src/core/saveedit.js';
 import release from '../desktop/release-check.cjs';
 
@@ -74,10 +75,31 @@ test('版本编队外观随实际出战势力，特色兵种优先，兵种数�
     const battle = new Tactical(g, king, g.factions[4].ruler, 1, G.rng(g), { factions: { a: faction.id, d: 4 } });
     assert.equal(visualTroop(battle, { side: 'a', kind: 'inf' }), 'unit-soldier-spear');
     assert.equal(visualTroop(battle, { side: 'a', kind: 'cav' }), 'unit-cavalry-heavy');
+    assert.equal(visualTroop(battle, { side: 'a', kind: 'inf', special: SPECIAL_TROOPS.infantry.sprite }), SPECIAL_TROOPS.infantry.sprite);
+    assert.equal(visualTroop(battle, { side: 'a', kind: 'cav', special: SPECIAL_TROOPS.lightcav.sprite }), SPECIAL_TROOPS.lightcav.sprite);
     assert.equal(visualTroop(battle, { side: 'd', kind: 'inf' }), null);
     assert.equal(visualTroop(battle, { side: 'a', kind: 'inf', special: 'unit-soldier-heavyspear' }), 'unit-soldier-heavyspear');
     assert.equal(g.officers[king].army, draft.officers.find(o => o.id === king).army);
   } finally { G.setData(base); }
+});
+
+test('四种地区外观可覆盖基础主队，其他兵种和默认外观保持原动作', () => {
+  const looks = [
+    [{ soldier: 'hillman', cavalry: 'elephant' }, { inf: 'regional-soldier-hillman', cav: 'regional-cavalry-elephant' }],
+    [{ soldier: 'ashigaru', cavalry: 'steppe' }, { inf: 'regional-soldier-ashigaru', cav: 'regional-cavalry-steppe' }],
+  ];
+  const battle = { side: { a: {}, d: {} } };
+  for (const [troopLooks, regional] of looks) {
+    battle.side.a.troopLooks = troopLooks;
+    for (const [type, { kind, sprite }] of Object.entries(SPECIAL_TROOPS)) {
+      const unit = Object.freeze({ side: 'a', kind, special: sprite, primary: true });
+      const key = type === 'infantry' || type === 'lightcav' ? regional[kind] : null;
+      assert.equal(visualTroop(battle, unit, 'attacker'), key ?? sprite, type);
+      assert.equal(visualTroop(battle, unit, 'defender'), key ? `${key}-red` : sprite, type);
+      assert.equal(visualTroop(battle, { ...unit, side: 'd' }, 'defender'), sprite, type);
+    }
+    assert.equal(visualTroop(battle, { side: 'a', kind: 'arc' }, 'attacker'), null);
+  }
 });
 
 test('记录编辑上限和正式版本比较采用实际数字', () => {

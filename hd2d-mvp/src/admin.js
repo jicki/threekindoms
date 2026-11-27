@@ -605,7 +605,7 @@ if (base) {
       field('启用山贼海贼守城', cityRaids), el('p', { class: 'intro' }, '新开局在首年之后可能遭遇守城战；近海为海贼、其他城市为山贼，内陆暴乱也可能引来山贼。同一势力和城市至少间隔18个月，受灾势力当月不会遭袭；电脑遭遇强度较低，敌人不会占领城市。'),
       field('电脑战斗计入专属技能', autoBattleSkills), el('p', { class: 'intro' }, '新开局的电脑之间自动战争将专属技能折算为有限战力加成，双方规则相同；不逐次模拟施技，也不改变旧存档。'),
       field('修正电脑诱纳概率', safeAiLure), el('p', { class: 'intro' }, '新开局限制诱纳概率，避免负值回绕为必然成功；旧存档保持开局时的规则。'),
-      ...(openingForms.length ? [el('p', { class: 'intro' }, '开局资源只作用于新游戏，已有存档中的城市资源不会重置。'), ...openingForms] : []),
+      ...(openingForms.length ? [el('p', { class: 'intro' }, '开局资源只作用于新游戏，已有存档中的城市资源不会重置。地区兵队外观适用于普通步兵、普通轻骑的主队与普通辅队。'), ...openingForms] : []),
       el('p', { class: 'intro' }, '本版本各势力的君主始终可选。可将本势力的开局武将增加为候选；玩家选中后由该武将统领原势力，原君主留在该势力。候选不会创建新势力。'),
       el('p', { class: 'intro' }, `原有君主：${data.factions.map((f) => data.officers[f.ruler].name).join('、')}`), form,
       el('h3', {}, `已添加候选 · ${items.length}`), el('div', { class: 'relations' }, rows.length ? rows : el('p', { class: 'empty' }, '尚未添加额外候选。')));

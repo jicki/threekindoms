@@ -292,7 +292,7 @@ export function createTacticalView(T, sprites) {
       const { id } = S;
       return [A || { tex: sprites[`officer-${id}`] || sprites[look] || unitTex(look), meta: null }];
     }
-    const special = appearance && sprites[`troop-${appearance}`];
+    const special = sprites[`troop-${appearance}`] ?? sprites[`troop-${u.special}`];
     if (special) return [special];
     const k = `troop-${look}-${KIND[u.kind]}`, list = [sprites[k], sprites[`${k}-v2`]].filter(Boolean);
     return list.length ? list : [{ tex: sprites[`${look}-${KIND[u.kind]}`] || sprites[`${look}-soldier`] || unitTex(look, 'soldier'), meta: null }];
