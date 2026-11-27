@@ -20,6 +20,7 @@ const VARIED = new Set(['sfx-clash', 'sfx-step', 'sfx-war-march', 'sfx-duel-ride
 // 行动的短音必须与动作同步：文件解码太慢时先播放合成回退，不能在动作结束后补响。
 const TIMELY_SFX = new Set(['sfx-clash', 'sfx-step', 'sfx-war-march', 'sfx-volley-land']);
 const SFX_WAIT_MS = 80;
+const LEVELUP_WAIT_MS = 250;
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} return null; };
 
 export class Audio {
@@ -180,10 +181,17 @@ export class Audio {
   cue(key) {
     const url = this.url(key) || this.music[key]?.[0];
     if (!url) return false;
+    const levelUp = key === 'cue-levelup';
     this.ensureCtx();
     const theme = this.cueing?.theme ?? this.bgmKey;
     this.stopCue(); this.stopBgm();
     const cue = this.cueing = { theme };
+    const unavailable = () => {
+      if (this.cueing !== cue) return;
+      this.cueEnded(cue);
+      if (levelUp) this.sfx('sfx-levelup');
+    };
+    if (levelUp) cue.timer = setTimeout(unavailable, LEVELUP_WAIT_MS);
     const tries = [url, ...(this.music[key] || []).filter((u) => u !== url)];
     const load = (n) => {
       const u = tries[n];
@@ -199,14 +207,15 @@ export class Audio {
     };
     load(0).then((buf) => {
       if (this.cueing !== cue) return;
-      const s = cue.src = this.ctx.createBufferSource(); s.buffer = buf; s.connect(this.musicGain);
+      clearTimeout(cue.timer);
+      const s = cue.src = this.ctx.createBufferSource(); s.buffer = buf; s.connect(levelUp ? this.sfxGain : this.musicGain);
       s.onended = () => this.cueEnded(cue); s.start();
-    }).catch(() => this.cueEnded(cue));
+    }).catch(unavailable);
     return true;
   }
-  cueEnded(cue) { if (this.cueing !== cue) return; this.cueing = null; if (cue.theme && !this.bgmKey) this.playBgm(cue.theme); }
-  stopCue() { const c = this.cueing; this.cueing = null; if (c?.src) { c.src.onended = null; try { c.src.stop(); } catch {} } }
-  // 演出提前结束时只停止它自己启动的短曲，并恢复原场景音乐；不能打断后来启动的短曲。
+  cueEnded(cue) { if (this.cueing !== cue) return; clearTimeout(cue.timer); this.cueing = null; if (cue.theme && !this.bgmKey) this.playBgm(cue.theme); }
+  stopCue() { const c = this.cueing; this.cueing = null; clearTimeout(c?.timer); if (c?.src) { c.src.onended = null; try { c.src.stop(); } catch {} } }
+  // 演出结束时只停止它自己启动的短曲，并恢复原场景音乐。
   finishCue(cue) {
     if (!cue || this.cueing !== cue) return;
     const theme = cue.theme;
@@ -261,10 +270,11 @@ export class Audio {
       'sfx-tactic-fire': () => { this.noise(0.28, 1800, 0.08); this.sweep(380, 900, 0.25, 'sawtooth', 0.035); },
       'sfx-strategy-water': () => { this.noise(0.38, 1200, 0.14); this.sweep(850, 240, 0.32, 'sine', 0.06); },
       'sfx-strategy-lure': () => { this.tone(72, 0.35, 'sine', 0.07); this.tone(79, 0.4, 'triangle', 0.05); },
+      'sfx-strategy-ambush-setup': () => { this.noise(0.24, 1700, 0.18); this.sweep(290, 105, 0.23, 'triangle', 0.1); },
       'sfx-horn': () => { this.tone(50, 0.6, 'sawtooth', 0.08); this.tone(57, 0.6, 'sawtooth', 0.05); },
       'sfx-victory': () => [0, 4, 7, 12].forEach((d, i) => setTimeout(() => this.tone(72 + d, 0.3, 'square', 0.08), i * 140)),
       'sfx-cancel': () => this.tone(60, 0.08, 'square', 0.06),
-      // 升级 with no phrase file: a rising major arpeggio that rings out on the octave.
+      // 升级短曲无法及时播放时，使用五音上行提示。
       'sfx-levelup': () => [[69, 0], [73, 110], [76, 220], [81, 330], [85, 520]].forEach(([m, t]) => setTimeout(() => this.tone(m, m === 85 ? 0.9 : 0.22, 'triangle', 0.09), t)),
       'sfx-income': () => [[67, 0], [72, 160], [76, 320], [79, 480], [84, 700]].forEach(([m, t]) => setTimeout(() => this.tone(m, m === 84 ? 0.7 : 0.18, 'triangle', 0.09), t)),
       // The title arrow: a falling whoosh like the original's slot 30, then the thud of the head in stone.

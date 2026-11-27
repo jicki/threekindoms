@@ -246,14 +246,22 @@ export function makePlay(wv) {
     const visualId = strategySceneId(STRATS[id]);
     const visual = strategyVisual(STRATS[id]);
     ui.log(`${name(u.id)} 施展<strong>${name0}</strong>${t ? `→${name(t.id)}` : ''}`);
-    const cue = () => { if (!audio.cue(visual?.cue ?? STRAT_CUE[visualId])) audio.sfx('sfx-horn'); }; // its phrase, then the war theme from the top (T13)
+    const cue = () => {
+      if (audio.cue(visual?.cue ?? STRAT_CUE[visualId])) return audio.cueing;
+      audio.sfx('sfx-horn');
+      return null;
+    };
     // The player has just picked the target on the view he has and keeps it; an enemy's 计略 is shown to him (devblog #96, 2026-11-03).
     if (u.side !== human) focusOn(t || u);
     // The original's beats (src/pace.js): the cast animation names the 计略 and plays its phrase, then a window
     // tells what it did while the effect lands on the board, then the board has the rest of the 3.48 s. Without
     // the picture (演出 off) a banner stands in for the cast.
-    const shown = await playVignette({ scene: visual?.scene ?? STRAT_SCENE[visualId], caption: `${name(u.id)}的${name0}……`, audio, assetWait: 1200, duration: paced(ORIGINAL.strategyShow), onShow: cue, part: res.hit ? undefined : 'attempt' }); // a 计略 that fails stops short of the outcome
-    if (!shown) { cue(); await ui.stratBanner?.(name0); }
+    const shown = await playVignette({ scene: visual?.scene ?? STRAT_SCENE[visualId], caption: `${name(u.id)}的${name0}……`,
+      audio, assetWait: 1200, duration: paced(ORIGINAL.strategyShow), onShow: cue, finishCueOnEnd: true, part: res.hit ? undefined : 'attempt' });
+    if (!shown) {
+      const playing = cue();
+      try { await ui.stratBanner?.(name0); } finally { audio.finishCue(playing); }
+    }
     const t0 = performance.now(); // the window and the board keep the original's time after the show, however long it ran
     // The face the original's window wears (bank 12 $AACD / $AAE5, bank 13 $C0B6 / $C0C0): the player's caster, 喜 when
     // it works and 忧 when it fails; an enemy's 计略 is told by the one it was aimed at, the other way round.
@@ -261,12 +269,15 @@ export function makePlay(wv) {
     const told = ui.stratResult?.(name0, res.hit || res.batch ? res.lines.join('<br>') : mine ? '计略失败了，非常抱歉。' : `${name0}失败了。`, who, res.hit === mine ? 'joy' : 'grief');
     const v = t && views.get(t);
     let effectSound = null;
-    if (v && res.hit) {
+    if (res.hit && id === 11) {
+      effectSound = 'sfx-strategy-ambush-setup';
+    } else if (v && res.hit) {
       const at = v.g.position.clone(); at.y += 0.8;
       const fx = visual?.fx ?? STRAT_FX[visualId];
       STRATEGY_FX[fx](scene, at);
-      effectSound = STRAT_FX_SOUND[fx] ?? 'sfx-clash'; audio.sfx(effectSound);
+      effectSound = STRAT_FX_SOUND[fx] ?? 'sfx-clash';
     }
+    if (effectSound) audio.sfx(effectSound);
     // 有实际损兵时同步给出受击声；本身已使用碰撞声的计略不重复叠加。
     if (res.hit && res.hits.some((h) => h.soldiers < 0) && effectSound !== 'sfx-clash') audio.sfx('sfx-clash');
     if (res.hit) for (const h of res.hits) recoil(h.u, u);

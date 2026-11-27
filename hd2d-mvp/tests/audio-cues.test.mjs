@@ -111,6 +111,82 @@ test('实际短曲可在两个曲库中解码播放，结束后恢复背景音�
   assert.deepEqual(page.errors, []); await page.context().close();
 });
 
+test('升级短曲跟随音效音量和全局静音，音乐关掉仍有输出', async () => {
+  const page = await game.open();
+  try {
+    const result = await page.evaluate(async () => {
+      const { Audio } = await import('./src/audio.js'), { files, music } = window.__game.audio;
+      const render = async (set, theme, effects, output = 1) => {
+        const ctx = new OfflineAudioContext(1, 110250, 44100), a = new Audio(files, music);
+        a.ctx = ctx; a.set = set;
+        a.master = ctx.createGain(); a.master.gain.value = output; a.master.connect(ctx.destination);
+        a.musicGain = ctx.createGain(); a.musicGain.gain.value = theme; a.musicGain.connect(a.master);
+        a.sfxGain = ctx.createGain(); a.sfxGain.gain.value = effects; a.sfxGain.connect(a.master);
+        const url = a.url('cue-levelup'), data = await fetch(url).then(r => r.arrayBuffer()), sample = await ctx.decodeAudioData(data);
+        a.cache[url] = Promise.resolve(sample);
+        if (!a.cue('cue-levelup')) throw new Error('升级短曲没有进入播放路径');
+        await Promise.resolve(); await Promise.resolve();
+        if (a.cueing?.src?.buffer !== sample) throw new Error('播放源未使用已解码的升级短曲');
+        const pcm = (await ctx.startRendering()).getChannelData(0);
+        return { url, rms: Math.sqrt(pcm.reduce((sum, v) => sum + v * v, 0) / pcm.length) };
+      };
+      return { original: await render('original', 0, 1), ps: await render('ps', 0, 1),
+        effectsOff: await render('original', 1, 0), muted: await render('original', 1, 1, 0) };
+    });
+    for (const set of ['original', 'ps']) {
+      assert.equal(result[set].url, `assets/audio/${set}/cue-levelup.m4a`);
+      assert.ok(result[set].rms > 0.01, JSON.stringify(result));
+    }
+    assert.equal(result.effectsOff.rms, 0);
+    assert.equal(result.muted.rms, 0);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.context().close(); }
+});
+
+test('升级短曲加载失败或超时各回退一次，迟到的音频留给下次升级', async () => {
+  let mode = 'failed', release;
+  const held = new Promise(resolve => { release = resolve; });
+  const requests = [];
+  const page = await game.open('', { setup: async (context) => {
+    await context.route('**/cue-levelup.m4a', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      requests.push(new URL(route.request().url()).pathname);
+      if (mode === 'failed') return route.fulfill({ status: 503 });
+      await held; return route.continue().catch(() => {});
+    });
+  } });
+  try {
+    await skipIntro(page);
+    await page.evaluate(() => {
+      const a = window.__game.audio; a.unlock(); a.setMusicSet('ps');
+      const sfx = a.sfx.bind(a);
+      window.__fallbackCount = 0;
+      a.sfx = key => { if (key === 'sfx-levelup') window.__fallbackCount++; sfx(key); };
+      window.__playLevelUp = () => { a.cue('cue-levelup'); window.__levelUpCue = a.cueing; };
+      window.__playLevelUp();
+    });
+    await page.waitForFunction(() => window.__fallbackCount === 1);
+    assert.ok(requests.some(url => url.endsWith('/ps/cue-levelup.m4a')));
+    assert.ok(requests.some(url => url.endsWith('/original/cue-levelup.m4a')));
+    assert.deepEqual(await page.evaluate(() => [window.__fallbackCount, !!window.__levelUpCue.src]), [1, false]);
+
+    mode = 'slow';
+    await page.evaluate(() => window.__playLevelUp());
+    await page.waitForFunction(() => window.__fallbackCount === 2);
+    release();
+    const afterLate = await page.evaluate(async () => {
+      const a = window.__game.audio, sample = await a.cache[a.url('cue-levelup')];
+      return { duration: sample.duration, started: !!window.__levelUpCue.src, fallbacks: window.__fallbackCount };
+    });
+    assert.ok(afterLate.duration > 0);
+    assert.deepEqual([afterLate.started, afterLate.fallbacks], [false, 2]);
+    await page.evaluate(() => window.__playLevelUp());
+    await page.waitForFunction(() => !!window.__levelUpCue.src);
+    assert.equal(await page.evaluate(() => window.__fallbackCount), 2);
+    assert.deepEqual(page.errors, []);
+  } finally { release(); await page.context().close(); }
+});
+
 test('所选短曲损坏时回退，重试已恢复文件，切换场景不会恢复过期短曲', async () => {
   let corrupt = true, corruptOriginal = false, delay = false, release, markStarted;
   const delayed = new Promise((r) => { release = r; });
@@ -311,7 +387,7 @@ test('跳过计策演出立即结束所属短曲，恢复背景且不打断后�
   } finally { await page.context().close(); }
 });
 
-test('短曲仍在加载时跳过演出，迟到的音频不会重新播放', async () => {
+for (const skip of [true, false]) test(`短曲还在加载时${skip ? '跳过' : '正常结束'}演出，迟到的音频不会播放`, async () => {
   let release, markStarted;
   const delayed = new Promise((resolve) => { release = resolve; });
   const started = new Promise((resolve) => { markStarted = resolve; });
@@ -328,17 +404,17 @@ test('短曲仍在加载时跳过演出，迟到的音频不会重新播放', as
       (await import('./src/vignette.js')).setVignettes(true);
     });
     await page.waitForFunction(() => !!window.__game.audio.bgm?.src);
-    await page.evaluate(async () => {
+    await page.evaluate(async (duration) => {
       const { playVignette } = await import('./src/vignette.js'), audio = window.__game.audio;
       delete audio.cache['assets/audio/ps/cue-st-ruse.m4a'];
       window.__vigDone = false;
-      window.__vig = playVignette({ scene: 'st-ambush', caption: '要击……', audio, duration: 5000, onShow: () => {
+      window.__vig = playVignette({ scene: 'st-ambush', caption: '要击……', audio, duration, finishCueOnEnd: true, onShow: () => {
         audio.cue('cue-st-ruse'); window.__delayedCue = audio.cache['assets/audio/ps/cue-st-ruse.m4a'];
       } }).then(() => { window.__vigDone = true; });
-    });
+    }, skip ? 5000 : 700);
     await Promise.race([started, new Promise((_, reject) => setTimeout(() => reject(new Error('短曲请求未开始')), 5000).unref())]);
     assert.equal(await page.evaluate(() => !!window.__game.audio.cueing && !window.__game.audio.cueing.src), true);
-    await page.locator('.vig').click();
+    if (skip) await page.locator('.vig').click();
     await page.waitForFunction(() => window.__vigDone && window.__game.audio.bgmKey === 'bgm-battle');
     release(); await page.evaluate(() => window.__delayedCue);
     assert.equal(await page.evaluate(() => window.__game.audio.cueing), null);

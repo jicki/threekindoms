@@ -131,7 +131,8 @@ export const showSpan = (duration) => duration - 320 * Math.min(1, duration / 32
 // onShow() runs on the picture's first frame: the command's or 计略's phrase starts there, with the picture, not
 // before the book's blink or while the art loads (playtest of 2026-10-31, F07). No select blip opens it (F06).
 // part: which frames of a storyboard to play (see story()), so the picture never tells an outcome the game did not reach.
-export async function playVignette({ scene, caption, onBook, books = 1, onShow, audio, text, result, duration, force, part, assetWait }) {
+// finishCueOnEnd 让施计短曲随画面自然结束，手动跳过仍立即结束。
+export async function playVignette({ scene, caption, onBook, books = 1, onShow, audio, text, result, duration, force, part, assetWait, finishCueOnEnd }) {
   if ((!enabled && !force) || !scene) return false;
   const pending = load(scene);
   let timer;
@@ -207,6 +208,7 @@ export async function playVignette({ scene, caption, onBook, books = 1, onShow, 
   const wipe = skip ? Math.min(120, out) : out;
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) { box.style.animationDuration = `${wipe}ms`; dim.style.transitionDuration = `${wipe}ms`; } // the wipe runs as long as it is given
   box.classList.add('out'); dim.classList.remove('in'); await sleep(wipe);
+  if (finishCueOnEnd && cue) audio?.finishCue?.(cue);
   cancelAnimationFrame(raf); box.remove(); dim.remove(); removeEventListener('keydown', onKey, true);
   return true;
 }

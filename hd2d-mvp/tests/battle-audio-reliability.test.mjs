@@ -201,3 +201,77 @@ for (const [query, view] of [['&flat', '平面'], ['', '三维']]) test(`${view}
     } finally { stop(); }
   } finally { await page.context().close(); }
 });
+
+test('原版手机战场的施计短曲随画面或简报结束，设伏和升级各有音效', { timeout: 120000 }, async () => {
+  const phone = await startGame({ width: 844, height: 390, touch: true, scenario: 'original' });
+  try {
+    const page = await phone.open('&flat&phone');
+    try {
+      await page.evaluate(async () => { (await import('./src/pace.js')).setPace(4); });
+      await newCampaign(page);
+      await page.evaluate(() => {
+        const { g, debug } = window.__game, enemy = g.factions[0].ruler;
+        for (const id of [109, enemy]) Object.assign(g.officers[id], { soldiers: 800, int: 99, hp: 90 });
+        debug.fieldWar({ city: 12, from: 13, day: 1, attacker: g.player, defender: 0,
+          att: { ids: [109], gold: 100, rice: 900 }, def: { ids: [enemy], gold: 100, rice: 900 } }, 'att');
+      });
+      const stop = closeMessages(page);
+      try {
+        await page.waitForFunction(() => window.__game.war?.finishDeploy && document.querySelector('.deploybtn'));
+        await page.evaluate(() => window.__game.war.finishDeploy());
+        await page.waitForFunction(() => window.__game.war.myTurn && !window.__game.war.st.deploying);
+        assert.equal(await page.evaluate(() => document.body.classList.contains('phone')), true);
+        await page.evaluate(async () => {
+          const { audio, war } = window.__game, f = war.field;
+          const { FOREST } = await import('./src/core/field.js');
+          const { setVignettes } = await import('./src/vignette.js'), { setPace } = await import('./src/pace.js');
+          const me = f.side('att')[0], foe = f.side('def')[0], calls = [], requests = [];
+          audio.unlock(); await audio.ctx.resume(); audio.setMuted(false, false); audio.setMusicSet('ps');
+          for (const key of ['cue-st-ruse', 'cue-levelup']) {
+            const url = audio.url(key), body = await fetch(url).then(r => r.arrayBuffer());
+            audio.cache[url] = Promise.resolve(await audio.ctx.decodeAudioData(body));
+          }
+          const cue = audio.cue.bind(audio), sfx = audio.sfx.bind(audio);
+          audio.cue = key => { const played = cue(key); if (played) requests.push({ key, cue: audio.cueing }); return played; };
+          audio.sfx = key => { calls.push({ key, active: !!audio.cueing }); sfx(key); };
+          f.terr = () => FOREST; f.r = () => 0;
+          Object.assign(me, { x: 10, y: 10 }); Object.assign(foe, { x: 11, y: 10 });
+          window.__cast = mode => {
+            setPace(mode === 'skip' ? 1 : 4); setVignettes(mode === 'natural' || mode === 'skip');
+            f.turn = 'att'; f.pool.att = 99; f.ambush = null;
+            calls.length = 0; requests.length = 0;
+            const fire = mode === 'levelup', id = fire ? 0 : 11, target = fire ? foe : null;
+            Object.assign(f.O(me.id), { level: fire ? 1 : 7, exp: fire ? 999 : 15000 });
+            if (fire) { audio.setVolume(0); audio.setSfxVolume(1); }
+            const res = f.cast(me, id, target);
+            if (!res.hit) throw new Error(`施计失败：${res.lines.join('、')}`);
+            window.__castResult = null;
+            void war.playStrategy(me, target, id, res).then(() => {
+              window.__castResult = {
+                calls: [...calls], level: f.O(me.id).level, bgm: audio.bgmKey,
+                sources: requests.map(({ key, cue }) => [key, !!cue.src, audio.cueing === cue]),
+              };
+            }).catch(e => { window.__castResult = { error: e.message }; });
+          };
+        });
+        for (const mode of ['natural', 'skip', 'banner', 'levelup']) {
+          await page.evaluate(mode => window.__cast(mode), mode);
+          if (mode === 'skip') await page.locator('.vig').tap();
+          await page.waitForFunction(() => window.__castResult);
+          const result = await page.evaluate(() => window.__castResult);
+          assert.equal(result.error, undefined);
+          if (mode === 'levelup') {
+            assert.equal(result.level, 2);
+            assert.ok(result.sources.some(([key, started]) => key === 'cue-levelup' && started));
+            assert.ok(!result.calls.some(({ key }) => key === 'sfx-levelup'));
+          } else {
+            assert.deepEqual(result.sources, [['cue-st-ruse', true, false]], mode);
+            assert.deepEqual(result.calls, [{ key: 'sfx-strategy-ambush-setup', active: false }], mode);
+            assert.equal(result.bgm, 'bgm-battle');
+          }
+        }
+        assert.deepEqual(page.errors, []);
+      } finally { stop(); }
+    } finally { await page.context().close(); }
+  } finally { await phone.close(); }
+});
